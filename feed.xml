@@ -6,7 +6,1027 @@
     <description>Applied Scientist and Machine Learning Engineer writing about ML research, model deployment, and production systems.</description>
     <language>en-us</language>
     <atom:link href="https://theja-vanka.github.io/blogs/feed.xml" rel="self" type="application/rss+xml"/>
-    <lastBuildDate>Thu, 15 Oct 2026 10:17:19 GMT</lastBuildDate>
+    <lastBuildDate>Tue, 01 Dec 2026 14:02:45 GMT</lastBuildDate>
+    <item>
+      <title><![CDATA[Demystifying FLUX Architecture]]></title>
+      <link>https://theja-vanka.github.io/blogs/posts/generative-ai/fluxv2-klein-4b/</link>
+      <guid isPermaLink="true">https://theja-vanka.github.io/blogs/posts/generative-ai/fluxv2-klein-4b/</guid>
+      <pubDate>Tue, 01 Dec 2026 00:00:00 GMT</pubDate>
+      <description><![CDATA[Architecture, math, text-to-image and image-to-image]]></description>
+      <category>research</category>
+      <category>intermediate</category>
+      <content:encoded><![CDATA[
+
+
+
+
+
+
+<section id="flux.2-klein-4b" class="level1">
+
+<p><img src="https://theja-vanka.github.io/blogs/posts/generative-ai/fluxv2-klein-4b/flux.png" class="img-fluid" alt="Demystifying FLUX Architecture"></p>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+Note
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>Black Forest Labs (BFL) has not published a technical report for klein. Details below the level of public announcements come from the released weights’ config files and the <code>diffusers</code> implementation.</p>
+</div>
+</div>
+<section id="sec-what" class="level2">
+<h2 class="anchored" data-anchor-id="sec-what" id="sec-what">What FLUX.2 [klein] 4B is</h2>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Property</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Developer</td>
+<td>Black Forest Labs</td>
+</tr>
+<tr class="even">
+<td>Release date</td>
+<td>15 January 2026</td>
+</tr>
+<tr class="odd">
+<td>Model type</td>
+<td>Rectified-flow transformer (latent, MM-DiT-style)</td>
+</tr>
+<tr class="even">
+<td>Flow transformer size</td>
+<td>~4B parameters</td>
+</tr>
+<tr class="odd">
+<td>Text encoder</td>
+<td>Qwen3 (<code>Qwen3ForCausalLM</code>), ~4B parameters</td>
+</tr>
+<tr class="even">
+<td>Tasks</td>
+<td>Text-to-image, single-reference editing, multi-reference generation, all in <strong>one checkpoint</strong></td>
+</tr>
+<tr class="odd">
+<td>Distillation</td>
+<td>Step <em>and</em> guidance distilled; 4 sampling steps</td>
+</tr>
+<tr class="even">
+<td>Undistilled sibling</td>
+<td><code>FLUX.2-klein-base-4B</code> (50 steps, real CFG, meant for fine-tuning and LoRA)</td>
+</tr>
+<tr class="odd">
+<td>License</td>
+<td>Apache 2.0 (both 4B distilled and 4B Base)</td>
+</tr>
+<tr class="even">
+<td>VRAM</td>
+<td>“~13 GB” (model card and BFL blog) vs “~8 GB” (GitHub README); the sources disagree</td>
+</tr>
+<tr class="odd">
+<td>Latency</td>
+<td>BFL claims under 0.5 s to generate or edit on modern hardware, measured on a GB200 in bf16 (not independently verified)</td>
+</tr>
+</tbody>
+</table>
+<p><strong>What it’s for:</strong> BFL positions the large FLUX.2 models ([max], [pro]) as the photorealism frontier, while klein targets consumer GPUs and latency-sensitive, interactive workflows. BFL announced klein as <strong>size-distilled from the FLUX.2 base model</strong>.</p>
+</section>
+<section id="sec-family" class="level2">
+<h2 class="anchored" data-anchor-id="sec-family" id="sec-family">The FLUX.2 family and where 4B fits</h2>
+<section id="klein-variants" class="level3">
+<h3 class="anchored" data-anchor-id="klein-variants" id="klein-variants">klein variants</h3>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Variant</th>
+<th>Distilled?</th>
+<th>Steps</th>
+<th>License</th>
+<th>Intended use</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>klein 4B</strong></td>
+<td>Step + guidance</td>
+<td>4</td>
+<td>Apache 2.0</td>
+<td>Fastest; production, real-time</td>
+</tr>
+<tr class="even">
+<td>klein 4B Base</td>
+<td>No</td>
+<td>50</td>
+<td>Apache 2.0</td>
+<td>Fine-tuning on limited hardware</td>
+</tr>
+<tr class="odd">
+<td>klein 9B</td>
+<td>Step + guidance</td>
+<td>4</td>
+<td>FLUX Non-Commercial</td>
+<td>Higher-quality T2I</td>
+</tr>
+<tr class="even">
+<td>klein 9B KV</td>
+<td>Step + guidance</td>
+<td>4</td>
+<td>FLUX Non-Commercial</td>
+<td>KV-cached reference editing</td>
+</tr>
+<tr class="odd">
+<td>klein 9B Base</td>
+<td>No</td>
+<td>50</td>
+<td>FLUX Non-Commercial</td>
+<td>Research, LoRA training</td>
+</tr>
+</tbody>
+</table>
+<p>All variants support T2I, single-reference editing and multi-reference editing. klein 9B pairs a 9B flow model with an 8B Qwen3 text embedder.</p>
+</section>
+<section id="klein-4b-vs-flux.2-dev-vs-flux.1-dev" class="level3">
+<h3 class="anchored" data-anchor-id="klein-4b-vs-flux.2-dev-vs-flux.1-dev" id="klein-4b-vs-flux.2-dev-vs-flux.1-dev">klein 4B vs FLUX.2 [dev] vs FLUX.1 [dev]</h3>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>FLUX.1 [dev]</th>
+<th>FLUX.2 [dev]</th>
+<th><strong>FLUX.2 [klein] 4B</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Transformer params</td>
+<td>~12B</td>
+<td>32B</td>
+<td>~4B</td>
+</tr>
+<tr class="even">
+<td>Double-stream blocks</td>
+<td>19</td>
+<td>8</td>
+<td><strong>5</strong></td>
+</tr>
+<tr class="odd">
+<td>Single-stream blocks</td>
+<td>38</td>
+<td>48</td>
+<td><strong>20</strong></td>
+</tr>
+<tr class="even">
+<td>Hidden size</td>
+<td>3072 (24 heads × 128)</td>
+<td>6144 (48 heads)</td>
+<td><strong>3072 (24 heads × 128)</strong></td>
+</tr>
+<tr class="odd">
+<td>Text encoder(s)</td>
+<td>CLIP-L + T5-XXL</td>
+<td>Mistral-Small-3.2-24B</td>
+<td><strong>Qwen3 ~4B (36 layers, hidden 2560)</strong></td>
+</tr>
+<tr class="even">
+<td>Text feature width into DiT</td>
+<td>4096 (T5)</td>
+<td>15,360</td>
+<td><strong>7680</strong></td>
+</tr>
+<tr class="odd">
+<td>VAE latent channels</td>
+<td>16</td>
+<td>32</td>
+<td><strong>32</strong> (same FLUX.2 VAE)</td>
+</tr>
+<tr class="even">
+<td>Channels per token after 2×2 patchify</td>
+<td>64</td>
+<td>128</td>
+<td><strong>128</strong></td>
+</tr>
+<tr class="odd">
+<td>RoPE</td>
+<td>3 axes</td>
+<td>4 axes × 32 dims, θ = 2000</td>
+<td><strong>4 axes × 32 dims, θ = 2000</strong></td>
+</tr>
+<tr class="even">
+<td>Guidance embedding in model</td>
+<td>Yes (dev is guidance-distilled)</td>
+<td>Not documented</td>
+<td><strong>No</strong> (<code>guidance_embeds: false</code>)</td>
+</tr>
+<tr class="odd">
+<td>Editing in the same checkpoint</td>
+<td>No (separate Kontext models)</td>
+<td>Yes, up to 10 refs</td>
+<td><strong>Yes</strong></td>
+</tr>
+</tbody>
+</table>
+<p>klein 4B values come from the released <code>transformer/config.json</code>, <code>text_encoder/config.json</code> and <code>vae/config.json</code>. FLUX.1 values come from community reverse-engineering and training-code configs, since BFL never published an official FLUX.1 architecture document.</p>
+<p><strong>Takeaway:</strong> klein 4B keeps FLUX.1’s width (3072) but has <strong>less than half the depth</strong> (25 blocks vs 57). It uses the same <code>Flux2Transformer2DModel</code> class as FLUX.2 [dev], so it inherits FLUX.2’s block design, VAE and RoPE layout, and it replaces the 24B Mistral encoder with a small Qwen3.</p>
+</section>
+</section>
+<section id="sec-arch" class="level2">
+<h2 class="anchored" data-anchor-id="sec-arch" id="sec-arch">Architecture</h2>
+<section id="end-to-end-pipeline" class="level3">
+<h3 class="anchored" data-anchor-id="end-to-end-pipeline" id="end-to-end-pipeline">End-to-end pipeline</h3>
+<div class="cell" data-eval="true" data-layout-align="center">
+<div class="cell-output-display">
+<div>
+<p></p><figure class="figure"><p></p>
+<div>
+
+<pre class="mermaid mermaid-js">flowchart LR
+    P[Prompt] --&gt; CT["Qwen chat template&lt;br/&gt;thinking disabled&lt;br/&gt;pad/trunc to 512 tokens"]
+    CT --&gt; Q3["Qwen3 ~4B&lt;br/&gt;36 layers, d=2560"]
+    Q3 --&gt;|"hidden states of&lt;br/&gt;layers 9, 18, 27"| CAT["Concat per token&lt;br/&gt;3 × 2560 = 7680"]
+    CAT --&gt; DIT
+
+    N["Gaussian noise&lt;br/&gt;B × 128 × H/16 × W/16"] --&gt; PK["Pack to tokens&lt;br/&gt;H/16·W/16 × 128"]
+    PK --&gt; DIT
+
+    R["Reference image(s)&lt;br/&gt;optional"] --&gt; VE["FLUX.2 VAE encoder&lt;br/&gt;32 ch, 8× down"]
+    VE --&gt; PF["2×2 patchify → 128 ch&lt;br/&gt;BN standardize&lt;br/&gt;pack, T-offset 10, 20, …"]
+    PF --&gt; DIT
+
+    DIT["Flux2 transformer ~4B&lt;br/&gt;5 double-stream + 20 single-stream&lt;br/&gt;4-axis RoPE"]
+    DIT --&gt;|"velocity for target tokens only"| SCH["FlowMatch Euler&lt;br/&gt;4 steps, dynamic shift"]
+    SCH --&gt;|loop| DIT
+    SCH --&gt; UN["Unpack → de-standardize&lt;br/&gt;→ unpatchify"]
+    UN --&gt; VD["FLUX.2 VAE decoder"]
+    VD --&gt; IMG[Image]
+</pre>
+</div>
+<p></p><figcaption> FLUX.2 [klein] 4B inference pipeline</figcaption> </figure><p></p>
+</div>
+</div>
+</div>
+</section>
+<section id="text-encoder-qwen3-with-multi-layer-features" class="level3">
+<h3 class="anchored" data-anchor-id="text-encoder-qwen3-with-multi-layer-features" id="text-encoder-qwen3-with-multi-layer-features">Text encoder: Qwen3 with multi-layer features</h3>
+<ul>
+<li>The prompt is wrapped as one user message, formatted with the Qwen chat template (generation prompt on, thinking off), then padded or truncated to <strong>512 tokens</strong>.</li>
+<li>The pipeline takes the hidden states of <strong>layers 9, 18 and 27</strong> (configurable via <code>text_encoder_out_layers</code>) and concatenates them per token.</li>
+<li>Consistency check: Qwen3 hidden size 2560 × 3 layers = <strong>7680</strong>, which matches the transformer’s <code>joint_attention_dim = 7680</code>.</li>
+<li>Text tokens get position IDs <code>(T=0, H=0, W=0, L=token_index)</code>.</li>
+</ul>
+<p><strong>Why several layers:</strong> a 36-layer LM’s early, middle and late layers carry different information (more lexical vs more semantic and contextual). Concatenating three depths gives the DiT a richer conditioning signal than the last layer alone. FLUX.2 [dev] does the same with Mistral.</p>
+</section>
+<section id="the-flux.2-vae" class="level3">
+<h3 class="anchored" data-anchor-id="the-flux.2-vae" id="the-flux.2-vae">The FLUX.2 VAE</h3>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Config field</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>latent_channels</code></td>
+<td>32</td>
+</tr>
+<tr class="even">
+<td><code>block_out_channels</code></td>
+<td>[128, 256, 512, 512] → 4 levels → <strong>8× spatial downsampling</strong></td>
+</tr>
+<tr class="odd">
+<td><code>patch_size</code></td>
+<td>[2, 2]</td>
+</tr>
+<tr class="even">
+<td>Normalization</td>
+<td>Batch-norm statistics (<code>running_mean</code>, <code>running_var</code>, eps 1e-4) used to standardize latents</td>
+</tr>
+<tr class="odd">
+<td>License</td>
+<td>Apache 2.0 (released separately by BFL)</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Design rationale, from BFL’s representation study:</strong></p>
+<ul>
+<li>FLUX.1’s VAE widened the information bottleneck to favor reconstruction (needed for editing), but that hurt <strong>learnability</strong>, meaning how easily a generator can model the latent distribution.</li>
+<li>The FLUX.2 VAE doubles latent dimensionality again (8× SD-VAE vs 4× for FLUX.1) and adds <strong>semantic regularization</strong>, aligning the autoencoder with vision foundation model features in the REPA style. This recovers learnability without sacrificing reconstruction.</li>
+<li>BFL’s reported numbers, FLUX.1 → FLUX.2: rFID 0.176 → 0.112, LPIPS 0.338 → 0.267, PSNR 31.13 → 31.46, and <strong>gFID 10.13 → 3.70</strong> (a generator trained on each latent space).</li>
+</ul>
+<p>For a 4B model this matters a lot: a latent space that is easier to learn lets a small transformer reach a quality level that would otherwise need more capacity.</p>
+</section>
+<section id="sec-tokens" class="level3">
+<h3 class="anchored" data-anchor-id="sec-tokens" id="sec-tokens">Tokenization of the image</h3>
+<p>For a 1024 × 1024 image:</p>
+<pre><code>1024×1024×3  --VAE (8×)--&gt;  128×128×32  --2×2 patchify--&gt;  64×64×128  --pack--&gt;  4096 tokens × 128</code></pre>
+<p>So <strong>one megapixel ≈ 4096 image tokens</strong>, plus 512 text tokens. Each reference image adds roughly another 4096 tokens, which is why reference images are capped at about 1 MP (see <a href="#sec-i2i" class="quarto-xref">Section&nbsp;1.6</a>).</p>
+</section>
+<section id="the-transformer" class="level3">
+<h3 class="anchored" data-anchor-id="the-transformer" id="the-transformer">The transformer</h3>
+<div class="cell" data-eval="true" data-layout-align="center">
+<div class="cell-output-display">
+<div>
+<p></p><figure class="figure"><p></p>
+<div>
+
+<pre class="mermaid mermaid-js">flowchart TB
+    subgraph IN[Inputs]
+      IT["Image tokens 128-d"] --&gt; IE["Linear → 3072"]
+      TT["Text tokens 7680-d"] --&gt; TE["Linear → 3072"]
+      TS[timestep] --&gt; TEMB["sinusoidal 256 → MLP → mod vector"]
+    end
+    IE --&gt; D1
+    TE --&gt; D1
+    subgraph DS["5 × Double-stream blocks"]
+      D1["separate weights per modality&lt;br/&gt;joint attention over concat image+text"]
+    end
+    D1 --&gt; CC[concat streams]
+    subgraph SS["20 × Single-stream parallel blocks"]
+      S1["fused QKV + MLP-in projection&lt;br/&gt;attention ∥ SwiGLU MLP&lt;br/&gt;fused output projection"]
+    end
+    CC --&gt; S1
+    S1 --&gt; OUT["final norm + Linear → 128-d velocity&lt;br/&gt;keep target-image tokens only"]
+    TEMB -.shared AdaLN modulation.-&gt; D1
+    TEMB -.shared AdaLN modulation.-&gt; S1
+</pre>
+</div>
+<p></p><figcaption> Flux2 transformer block stack in klein 4B</figcaption> </figure><p></p>
+</div>
+</div>
+</div>
+<p>Key properties. These are documented for FLUX.2 [dev] and apply to klein through the shared model class:</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Feature</th>
+<th>FLUX.1</th>
+<th>FLUX.2 / klein</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Double:single ratio</td>
+<td>19:38</td>
+<td>8:48 ([dev]), <strong>5:20 (klein 4B)</strong></td>
+</tr>
+<tr class="even">
+<td>Modulation (AdaLN-Zero) params</td>
+<td>Per block</td>
+<td><strong>Shared</strong> across all double blocks, and separately across all single blocks</td>
+</tr>
+<tr class="odd">
+<td>Bias terms</td>
+<td>Yes</td>
+<td><strong>None</strong> anywhere</td>
+</tr>
+<tr class="even">
+<td>Single-block fusion</td>
+<td>Attn-out fused with MLP-out</td>
+<td><strong>Also</strong> QKV fused with MLP-in, fully parallel (ViT-22B style)</td>
+</tr>
+<tr class="odd">
+<td>MLP activation</td>
+<td>GELU</td>
+<td><strong>SwiGLU</strong>, MLP ratio 3.0</td>
+</tr>
+<tr class="even">
+<td>Timestep conditioning</td>
+<td>Timestep + CLIP pooled + guidance</td>
+<td>Timestep only (no CLIP pooled vector, <code>guidance_embeds: false</code>)</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Parameter sanity check.</strong> A back-of-envelope estimate with d = 3072, SwiGLU hidden = 3d and no biases:</p>
+<ul>
+<li>Single block ≈ fused in-proj (3d + 2·3d) × d ≈ 85M, plus fused out-proj (d + 3d) × d ≈ 38M → <strong>~123M × 20 ≈ 2.46B</strong></li>
+<li>Double block ≈ 2 streams × (QKV 28M + out 9M + MLP 85M) ≈ <strong>~246M × 5 ≈ 1.23B</strong></li>
+<li>Total ≈ <strong>3.7B</strong>, plus embedders and modulation ≈ <strong>~4B</strong>, which matches the advertised size.</li>
+</ul>
+<p>More than 60% of the parameters sit in single-stream blocks, continuing the FLUX.2 trend (about 73% in [dev] vs about 46% in FLUX.1 [dev]).</p>
+</section>
+<section id="sec-rope" class="level3">
+<h3 class="anchored" data-anchor-id="sec-rope" id="sec-rope">Four-axis RoPE: one sequence, many images</h3>
+<p>Head dim 128 = 4 axes × 32 dims, θ = 2000. Each token carries a 4-D position <code>(T, H, W, L)</code>:</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Token type</th>
+<th>T</th>
+<th>H</th>
+<th>W</th>
+<th>L</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Text token <em>i</em></td>
+<td>0</td>
+<td>0</td>
+<td>0</td>
+<td><em>i</em></td>
+</tr>
+<tr class="even">
+<td>Target image token</td>
+<td><strong>0</strong></td>
+<td>row</td>
+<td>col</td>
+<td>0</td>
+</tr>
+<tr class="odd">
+<td>Reference image <em>k</em> (k = 0, 1, …)</td>
+<td><strong>10·(k+1)</strong> → 10, 20, 30…</td>
+<td>row</td>
+<td>col</td>
+<td>0</td>
+</tr>
+</tbody>
+</table>
+<p>This is the core trick that turns <strong>one</strong> text-to-image network into an editing model. Reference images are just more tokens in the same attention sequence, separated from the target by a large offset on the T axis. No adapter, ControlNet or separate image encoder is needed.</p>
+</section>
+</section>
+<section id="sec-math" class="level2">
+<h2 class="anchored" data-anchor-id="sec-math" id="sec-math">The math</h2>
+<section id="rectified-flow-the-forward-path" class="level3">
+<h3 class="anchored" data-anchor-id="rectified-flow-the-forward-path" id="rectified-flow-the-forward-path">Rectified flow: the forward path</h3>
+<p>Using the <code>diffusers</code> convention, σ = 1 is pure noise and σ = 0 is clean data:</p>
+<p><span class="math display">\[
+x_\sigma = (1-\sigma)\,x_0 + \sigma\,\varepsilon,\qquad \varepsilon \sim \mathcal N(0, I),\ \sigma\in[0,1]
+\]</span></p>
+<p>where <span class="math inline">\(x_0\)</span> is the standardized, patchified clean latent. The path is a <strong>straight line</strong> between data and noise, so its derivative is constant along the path:</p>
+<p><span class="math display">\[
+\frac{d x_\sigma}{d\sigma} = \varepsilon - x_0 \;=:\; u
+\]</span></p>
+</section>
+<section id="the-training-objective-conditional-flow-matching" class="level3">
+<h3 class="anchored" data-anchor-id="the-training-objective-conditional-flow-matching" id="the-training-objective-conditional-flow-matching">The training objective: conditional flow matching</h3>
+<p>The network <span class="math inline">\(v_\theta(x_\sigma, \sigma, c)\)</span> regresses this target velocity:</p>
+<p><span class="math display">\[
+\mathcal L(\theta) = \mathbb E_{x_0,\varepsilon,\sigma\sim\pi}\Big[\big\|\,v_\theta(x_\sigma,\sigma,c) - (\varepsilon - x_0)\,\big\|_2^2\Big]
+\]</span></p>
+<p><strong>Why this works (sketch).</strong> The per-sample target <span class="math inline">\(\varepsilon - x_0\)</span> is noisy, because many <span class="math inline">\((x_0, \varepsilon)\)</span> pairs pass through the same <span class="math inline">\(x_\sigma\)</span>. The MSE minimizer is the conditional expectation</p>
+<p><span class="math display">\[
+v^*(x,\sigma,c) = \mathbb E[\,\varepsilon - x_0 \mid x_\sigma = x, c\,],
+\]</span></p>
+<p>and this <strong>marginal velocity field</strong> defines an ODE whose marginals at each σ match those of the interpolation (Lipman et al.; Liu et al.). Integrating <span class="math inline">\(v^*\)</span> from σ = 1 to σ = 0 therefore transports Gaussian noise to the data distribution.</p>
+<p><strong>Not public:</strong> the training timestep density <span class="math inline">\(\pi(\sigma)\)</span> BFL used for klein. SD3, from the same core team while they were at Stability, showed that a <strong>logit-normal</strong> density biased toward mid-noise levels beats uniform sampling for rectified flows. Whether FLUX.2 or klein uses something similar has not been disclosed.</p>
+<p><strong>Useful identity.</strong> From a velocity prediction you can always recover a clean-sample estimate:</p>
+<p><span class="math display">\[
+\hat x_0 = x_\sigma - \sigma\, v_\theta
+\]</span></p>
+<p>(substitute <span class="math inline">\(v = \varepsilon - x_0\)</span> into <span class="math inline">\(x_\sigma\)</span>). <code>diffusers</code> uses exactly this in its stochastic-sampling branch.</p>
+</section>
+<section id="sampling-euler-integration-of-the-ode" class="level3">
+<h3 class="anchored" data-anchor-id="sampling-euler-integration-of-the-ode" id="sampling-euler-integration-of-the-ode">Sampling: Euler integration of the ODE</h3>
+<p>Inference solves <span class="math inline">\(dx/d\sigma = v_\theta\)</span> from σ = 1 down to 0 with a first-order Euler step:</p>
+<p><span class="math display">\[
+x_{\sigma_{i+1}} = x_{\sigma_i} + (\sigma_{i+1}-\sigma_i)\, v_\theta(x_{\sigma_i},\sigma_i,c), \qquad \sigma_{i+1}&lt;\sigma_i
+\]</span></p>
+<p>If the learned paths were perfectly straight, <strong>one</strong> Euler step would be exact. Real marginal flows are curved, because the conditional expectation averages many crossing straight lines. That is why undistilled models need about 50 steps and why step distillation exists (<a href="#sec-distill" class="quarto-xref">Section&nbsp;1.4.6</a>).</p>
+</section>
+<section id="sec-shift" class="level3">
+<h3 class="anchored" data-anchor-id="sec-shift" id="sec-shift">Resolution-dependent time shifting</h3>
+<p>At higher resolution, neighboring pixels are more redundant, so a given σ destroys <em>less</em> perceptual information. To compensate, the schedule is shifted toward high noise. klein’s scheduler config sets <code>use_dynamic_shifting: true</code> and <code>time_shift_type: exponential</code>.</p>
+<p>Starting from a linear base schedule <span class="math inline">\(t_i\)</span> (1 → 1/N for N steps), each value is warped by:</p>
+<p><span class="math display">\[
+\sigma(t) = \frac{e^{\mu}}{e^{\mu} + \left(\tfrac{1}{t}-1\right)}
+\]</span></p>
+<p>The shift <span class="math inline">\(\mu\)</span> is computed empirically from the image token count <span class="math inline">\(L\)</span> and step count <span class="math inline">\(N\)</span> (<code>compute_empirical_mu</code>):</p>
+<p><span class="math display">\[
+m_{200}(L) = 1.6927\!\times\!10^{-4}L + 0.4567,\qquad m_{10}(L) = 8.7381\!\times\!10^{-5}L + 1.8983
+\]</span></p>
+<p><span class="math display">\[
+\mu = \begin{cases} m_{200}(L) &amp; L &gt; 4300 \\[2pt] \text{line through }(10, m_{10})\text{ and }(200, m_{200})\text{, evaluated at } N &amp; \text{otherwise}\end{cases}
+\]</span></p>
+<p>Two fitted curves, one for a 10-step regime and one for a 200-step regime, are interpolated in N. This is new relative to FLUX.1, which used a single shift that was linear in L.</p>
+<p><strong>Worked example</strong> (computed from the formulas above with the pipeline’s default linear base sigmas):</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Setting</th>
+<th>L (tokens)</th>
+<th>μ</th>
+<th>Sigmas visited</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>1024², 4 steps (klein 4B)</td>
+<td>4096</td>
+<td>2.291</td>
+<td>1.000 → 0.967 → 0.908 → 0.767 → <strong>0</strong></td>
+</tr>
+<tr class="even">
+<td>512², 4 steps</td>
+<td>1024</td>
+<td>2.031</td>
+<td>1.000 → 0.958 → 0.884 → 0.718 → <strong>0</strong></td>
+</tr>
+<tr class="odd">
+<td>1024², 50 steps (Base)</td>
+<td>4096</td>
+<td>2.023</td>
+<td>1.000 → 0.997 → 0.995 → … → 0</td>
+</tr>
+</tbody>
+</table>
+<p>Read this carefully: the 4-step distilled model spends <strong>three of its four evaluations at σ &gt; 0.75</strong>, where global layout and composition are decided, and then makes <strong>one large jump</strong> from σ ≈ 0.77 to clean. Plain Euler on an undistilled model could not make that last jump well. The distilled weights are trained to make it accurate.</p>
+</section>
+<section id="classifier-free-guidance-base-model-only" class="level3">
+<h3 class="anchored" data-anchor-id="classifier-free-guidance-base-model-only" id="classifier-free-guidance-base-model-only">Classifier-free guidance (Base model only)</h3>
+<p>For the undistilled <strong>Base</strong> checkpoint with <code>guidance_scale &gt; 1</code>, the pipeline runs a conditional pass and an empty-prompt pass and combines them:</p>
+<p><span class="math display">\[
+\tilde v = v_\theta(x,\sigma,\varnothing) + g\,\big(v_\theta(x,\sigma,c) - v_\theta(x,\sigma,\varnothing)\big)
+\]</span></p>
+<p>For the <strong>distilled</strong> 4B, CFG is skipped when <code>is_distilled=True</code>: only one pass runs, and <code>guidance_scale</code> is ignored (with a warning if it is above 1). The model’s own guidance input is also unused (<code>guidance_embeds: false</code>).</p>
+<p>In effect, guidance distillation folds the effect of CFG <strong>into the weights</strong>: the student learns to produce something like <span class="math inline">\(\tilde v\)</span> from a single conditional pass. BFL has not described the exact recipe. Combined with 4 steps instead of 50, that is roughly <strong>25× fewer transformer evaluations</strong> than Base with CFG (4 vs 100).</p>
+<div class="callout callout-style-default callout-warning callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Warning</span>Practical gotcha
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p><code>Flux2KleinPipeline.__call__</code> defaults to <code>num_inference_steps=50</code> and <code>guidance_scale=4.0</code>. Those defaults suit the Base model. For the distilled 4B, <strong>always pass <code>num_inference_steps=4, guidance_scale=1.0</code></strong>, as the model card does. <code>guidance_scale=1.0</code> disables CFG regardless of how <code>is_distilled</code> was set when loading.</p>
+</div>
+</div>
+</section>
+<section id="sec-distill" class="level3">
+<h3 class="anchored" data-anchor-id="sec-distill" id="sec-distill">Step distillation: what we know and what we don’t</h3>
+<ul>
+<li><strong>Known:</strong> klein 4B is step distilled to 4 steps, guidance distilled, and size distilled from the FLUX.2 base model.</li>
+<li><strong>Unknown:</strong> the algorithm. BFL’s klein announcement does not describe it.</li>
+<li><strong>Background only:</strong> FLUX.1 [schnell] was a 4-step distillation of [dev], and BFL researchers previously published adversarial diffusion distillation work (ADD, LADD). Whether klein uses an adversarial objective, a consistency-style objective or something else is not public, so don’t cite any specific method as “what klein uses”.</li>
+</ul>
+</section>
+<section id="joint-attention-with-4-d-rope" class="level3">
+<h3 class="anchored" data-anchor-id="joint-attention-with-4-d-rope" id="joint-attention-with-4-d-rope">Joint attention with 4-D RoPE</h3>
+<p>In each attention layer the full sequence is <span class="math inline">\(s = [\,\text{img}_\text{target};\ \text{txt};\ \text{img}_{\text{ref},1};\ \dots\,]\)</span>. With RoPE, the query and key for token <em>n</em> at 4-D position <span class="math inline">\(p_n = (T,H,W,L)\)</span> are rotated block-wise:</p>
+<p><span class="math display">\[
+\tilde q_n = R(p_n)\,q_n,\quad \tilde k_m = R(p_m)\,k_m,\qquad R(p) = \bigoplus_{a\in\{T,H,W,L\}} R_{32}(p_a)
+\]</span></p>
+<p>where <span class="math inline">\(R_{32}(p_a)\)</span> applies 16 planar rotations at frequencies <span class="math inline">\(\theta^{-2j/32}\)</span> (θ = 2000) to that axis’s 32 channels. RoPE’s key property is that the attention logit depends only on <strong>relative</strong> position:</p>
+<p><span class="math display">\[
+\tilde q_n^\top \tilde k_m = q_n^\top R(p_m - p_n)\, k_m
+\]</span></p>
+<p><strong>Consequence for editing.</strong> A target token at <span class="math inline">\((0, h, w, 0)\)</span> and a reference token at <span class="math inline">\((10, h, w, 0)\)</span> differ <strong>only</strong> in T. The model can therefore learn “same (h, w), different image” correspondences, which helps preserve layout during edits, while the large T gap keeps references distinguishable from the canvas being generated. How the network actually exploits this is learned behavior and is not documented.</p>
+</section>
+<section id="modulation-shared-adaln-zero" class="level3">
+<h3 class="anchored" data-anchor-id="modulation-shared-adaln-zero" id="modulation-shared-adaln-zero">Modulation: shared AdaLN-Zero</h3>
+<p>For a block input <span class="math inline">\(x\)</span> and conditioning vector <span class="math inline">\(e(\sigma)\)</span>:</p>
+<p><span class="math display">\[
+(\text{shift},\text{scale},\text{gate}) = W_{\text{mod}}\,e(\sigma),\qquad h = (1+\text{scale})\odot\text{LN}(x) + \text{shift},\qquad x' = x + \text{gate}\odot F(h)
+\]</span></p>
+<p>In FLUX.2, one <span class="math inline">\(W_{\text{mod}}\)</span> is shared across all double blocks (and another across all single blocks), instead of one per block as in FLUX.1. With only a timestep to encode (no pooled text, no guidance), per-block modulation is largely redundant, so sharing frees parameters for the attention and MLP layers that matter more.</p>
+</section>
+<section id="parallel-single-stream-block" class="level3">
+<h3 class="anchored" data-anchor-id="parallel-single-stream-block" id="parallel-single-stream-block">Parallel single-stream block</h3>
+<p>The fully parallel block, ViT-22B style, in compact form:</p>
+<p><span class="math display">\[
+[\,Q\ K\ V\ \ U\ G\,] = h\,W_{\text{in}},\qquad y = x + \text{gate}\odot W_{\text{out}}\big[\ \text{Attn}(Q,K,V)\ ;\ \text{SiLU}(G)\odot U\ \big]
+\]</span></p>
+<p>One input matmul and one output matmul per block instead of four. On GPUs that means fewer, larger GEMMs and better utilization, which helps reach sub-second latency.</p>
+</section>
+<section id="latent-standardization" class="level3">
+<h3 class="anchored" data-anchor-id="latent-standardization" id="latent-standardization">Latent standardization</h3>
+<p>Encoding uses the posterior <strong>mode</strong>, then patchifies and standardizes with the VAE’s batch-norm statistics:</p>
+<p><span class="math display">\[
+\tilde z = \frac{z - \mu_{\text{BN}}}{\sqrt{\sigma^2_{\text{BN}} + 10^{-4}}}
+\]</span></p>
+<p>Decoding inverts this. It replaces FLUX.1’s scalar <code>scaling_factor</code> and <code>shift_factor</code> (absent from the FLUX.2 VAE config) with per-channel standardization, so all 128 token channels enter the flow at unit scale, matching the <span class="math inline">\(\mathcal N(0,I)\)</span> endpoint of the path.</p>
+</section>
+</section>
+<section id="sec-t2i" class="level2">
+<h2 class="anchored" data-anchor-id="sec-t2i" id="sec-t2i">Text-to-image in detail</h2>
+<section id="what-happens-step-by-step" class="level3">
+<h3 class="anchored" data-anchor-id="what-happens-step-by-step" id="what-happens-step-by-step">What happens, step by step</h3>
+<ol type="1">
+<li><strong>Size:</strong> height and width are floored to a multiple of 16 (8× VAE × 2 patchify). With no size and no reference image, the default is 128 × 8 = <strong>1024 px</strong>.</li>
+<li><strong>Prompt → embeddings:</strong> chat template → Qwen3 → layers 9, 18 and 27 concatenated → <code>[B, 512, 7680]</code>.</li>
+<li><strong>Noise:</strong> <code>[B, 128, H/16, W/16]</code> Gaussian, packed into <code>H/16 · W/16</code> tokens.</li>
+<li><strong>Schedule:</strong> μ from token count and steps → shifted sigmas (<a href="#sec-shift" class="quarto-xref">Section&nbsp;1.4.4</a>).</li>
+<li><strong>Loop (4 steps):</strong> transformer predicts velocity → Euler update.</li>
+<li><strong>Decode:</strong> unpack → de-standardize → unpatchify → VAE decode.</li>
+</ol>
+</section>
+<section id="minimal-example-distilled-4b" class="level3">
+<h3 class="anchored" data-anchor-id="minimal-example-distilled-4b" id="minimal-example-distilled-4b">Minimal example (distilled 4B)</h3>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="co"># pip install -U torch transformers accelerate</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="co"># If your diffusers release lacks Flux2KleinPipeline, install from source:</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="co"># pip install git+https://github.com/huggingface/diffusers.git</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> torch</span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> diffusers <span class="im">import</span> Flux2KleinPipeline</span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>pipe <span class="op">=</span> Flux2KleinPipeline.from_pretrained(</span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>    <span class="st">"black-forest-labs/FLUX.2-klein-4B"</span>,</span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>    torch_dtype<span class="op">=</span>torch.bfloat16,</span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a>pipe.enable_model_cpu_offload()   <span class="co"># use pipe.to("cuda") instead if you have the VRAM</span></span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a>image <span class="op">=</span> pipe(</span>
+<span id="cb2-14"><a href="#cb2-14" aria-hidden="true" tabindex="-1"></a>    prompt<span class="op">=</span><span class="st">"A product photo of a ceramic espresso cup on a walnut table, "</span></span>
+<span id="cb2-15"><a href="#cb2-15" aria-hidden="true" tabindex="-1"></a>           <span class="st">"soft window light from the left, shallow depth of field, "</span></span>
+<span id="cb2-16"><a href="#cb2-16" aria-hidden="true" tabindex="-1"></a>           <span class="st">"the word 'NOCTURNE' printed on the cup in small serif type"</span>,</span>
+<span id="cb2-17"><a href="#cb2-17" aria-hidden="true" tabindex="-1"></a>    height<span class="op">=</span><span class="dv">1024</span>,</span>
+<span id="cb2-18"><a href="#cb2-18" aria-hidden="true" tabindex="-1"></a>    width<span class="op">=</span><span class="dv">1024</span>,</span>
+<span id="cb2-19"><a href="#cb2-19" aria-hidden="true" tabindex="-1"></a>    num_inference_steps<span class="op">=</span><span class="dv">4</span>,     <span class="co"># distilled: 4 steps (pipeline default is 50, for Base)</span></span>
+<span id="cb2-20"><a href="#cb2-20" aria-hidden="true" tabindex="-1"></a>    guidance_scale<span class="op">=</span><span class="fl">1.0</span>,        <span class="co"># distilled: no CFG (pipeline default is 4.0, for Base)</span></span>
+<span id="cb2-21"><a href="#cb2-21" aria-hidden="true" tabindex="-1"></a>    generator<span class="op">=</span>torch.Generator(<span class="st">"cuda"</span>).manual_seed(<span class="dv">0</span>),</span>
+<span id="cb2-22"><a href="#cb2-22" aria-hidden="true" tabindex="-1"></a>).images[<span class="dv">0</span>]</span>
+<span id="cb2-23"><a href="#cb2-23" aria-hidden="true" tabindex="-1"></a>image.save(<span class="st">"t2i_klein4b.png"</span>)</span></code></pre></div></div>
+<p>These settings match the official model card.</p>
+</section>
+<section id="base-model-undistilled-for-comparison" class="level3">
+<h3 class="anchored" data-anchor-id="base-model-undistilled-for-comparison" id="base-model-undistilled-for-comparison">Base model (undistilled) for comparison</h3>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>pipe <span class="op">=</span> Flux2KleinPipeline.from_pretrained(</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>    <span class="st">"black-forest-labs/FLUX.2-klein-base-4B"</span>, torch_dtype<span class="op">=</span>torch.bfloat16</span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>).to(<span class="st">"cuda"</span>)</span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>image <span class="op">=</span> pipe(</span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>    prompt<span class="op">=</span><span class="st">"..."</span>,</span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>    num_inference_steps<span class="op">=</span><span class="dv">50</span>,   <span class="co"># Base: ~50 steps</span></span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>    guidance_scale<span class="op">=</span><span class="fl">4.0</span>,       <span class="co"># Base: real CFG, 2 passes per step</span></span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>).images[<span class="dv">0</span>]</span></code></pre></div></div>
+<p>Use Base when you need <strong>output diversity</strong>, <strong>LoRA training or fine-tuning</strong>, or control over guidance strength. BFL positions the Base models as trading speed for exactly these.</p>
+</section>
+<section id="parameters-that-matter" class="level3">
+<h3 class="anchored" data-anchor-id="parameters-that-matter" id="parameters-that-matter">Parameters that matter</h3>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Parameter</th>
+<th>Distilled 4B</th>
+<th>Base 4B</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>num_inference_steps</code></td>
+<td><strong>4</strong></td>
+<td>~50</td>
+<td>Raising steps on the distilled model is not a documented way to improve quality</td>
+</tr>
+<tr class="even">
+<td><code>guidance_scale</code></td>
+<td><strong>1.0</strong> (ignored)</td>
+<td>~4.0</td>
+<td>Base: higher values follow the prompt more closely, usually at some quality cost</td>
+</tr>
+<tr class="odd">
+<td><code>height</code> / <code>width</code></td>
+<td>Multiples of 16; 1024² is the documented sweet spot</td>
+<td>Same</td>
+<td></td>
+</tr>
+<tr class="even">
+<td><code>max_sequence_length</code></td>
+<td>512</td>
+<td>512</td>
+<td>Longer prompts are truncated</td>
+</tr>
+<tr class="odd">
+<td><code>text_encoder_out_layers</code></td>
+<td>(9, 18, 27)</td>
+<td>(9, 18, 27)</td>
+<td>Leave as is unless experimenting; the DiT was trained on this layout</td>
+</tr>
+<tr class="even">
+<td><code>sigmas</code></td>
+<td>Custom schedule</td>
+<td>Custom schedule</td>
+<td>Advanced; overrides the shifted schedule</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="prompting-notes" class="level3">
+<h3 class="anchored" data-anchor-id="prompting-notes" id="prompting-notes">Prompting notes</h3>
+<ul>
+<li>The model card warns that prompt following depends heavily on prompting style, and that rendered text can be inaccurate or distorted.</li>
+<li>LLM prompt upsampling (<code>caption_upsample_temperature</code>) is documented for <code>Flux2Pipeline</code> ([dev]) but <strong>not</strong> for the klein pipeline. You can still rewrite prompts with any LLM before calling the pipeline, which is the same idea.</li>
+</ul>
+</section>
+</section>
+<section id="sec-i2i" class="level2">
+<h2 class="anchored" data-anchor-id="sec-i2i" id="sec-i2i">Image-to-image and multi-reference editing in detail</h2>
+<section id="the-most-common-misconception" class="level3">
+<h3 class="anchored" data-anchor-id="the-most-common-misconception" id="the-most-common-misconception">The most common misconception</h3>
+<p><strong>klein’s “image-to-image” is not SDEdit.</strong> There is <strong>no <code>strength</code> parameter</strong>, and the input image is <strong>not</strong> noised and then partially denoised.</p>
+<p>Instead, the reference image is <strong>in-context conditioning</strong>:</p>
+<div class="cell" data-eval="true" data-layout-align="center">
+<div class="cell-output-display">
+<div>
+<p></p><figure class="figure"><p></p>
+<div>
+
+<pre class="mermaid mermaid-js">flowchart LR
+    subgraph SEQ["One attention sequence per step"]
+      A["Target tokens&lt;br/&gt;NOISY, T=0&lt;br/&gt;~4096 for 1MP"]
+      B["Text tokens&lt;br/&gt;512, L=index"]
+      C["Ref 1 tokens&lt;br/&gt;CLEAN, T=10"]
+      D["Ref 2 tokens&lt;br/&gt;CLEAN, T=20"]
+    end
+    SEQ --&gt; DIT[Transformer]
+    DIT --&gt; V["Velocity output&lt;br/&gt;sliced: target tokens only"]
+</pre>
+</div>
+<p></p><figcaption> Token layout during editing: clean references share the attention sequence with the noisy target</figcaption> </figure><p></p>
+</div>
+</div>
+</div>
+<p>Mechanics, from the <code>diffusers</code> klein pipeline:</p>
+<ol type="1">
+<li>Each reference is resized down to about 1 MP if it is larger than 1024², floored to a multiple of 16, then <strong>center-cropped</strong>.</li>
+<li>It is VAE-encoded (posterior mode), patchified, standardized and packed. It is <strong>not noised</strong>.</li>
+<li>It is assigned T = 10, 20, … (one slot per reference).</li>
+<li>It is concatenated after the target tokens at <strong>every</strong> step, with the same timestep value as the target.</li>
+<li>Only the target-token slice of the output is used as the velocity.</li>
+<li>If you don’t pass <code>height</code> and <code>width</code>, the <strong>output size follows the reference image</strong>.</li>
+</ol>
+</section>
+<section id="the-math-view-of-conditioning" class="level3">
+<h3 class="anchored" data-anchor-id="the-math-view-of-conditioning" id="the-math-view-of-conditioning">The math view of conditioning</h3>
+<p>With references <span class="math inline">\(r_1,\dots,r_K\)</span> and VAE encoder <span class="math inline">\(E\)</span>, the network learns the conditional velocity field</p>
+<p><span class="math display">\[
+v_\theta\big(x_\sigma,\ \sigma,\ c_{\text{text}},\ \{E(r_k)\}_{k=1}^K\big) \approx \mathbb E\big[\varepsilon - x_0 \mid x_\sigma, c_{\text{text}}, r_{1:K}\big]
+\]</span></p>
+<p>The ODE and the Euler sampler are <strong>unchanged</strong> from text-to-image. Editing is purely a change in what the network conditions on, which is why one checkpoint does both.</p>
+<p><strong>Cost:</strong> attention is quadratic in sequence length. One 1 MP reference roughly doubles the image tokens (4096 → 8192, plus 512 text), so the attention cost per layer grows by about 3.6×.</p>
+</section>
+<section id="single-reference-edit" class="level3">
+<h3 class="anchored" data-anchor-id="single-reference-edit" id="single-reference-edit">Single-reference edit</h3>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> torch</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> diffusers <span class="im">import</span> Flux2KleinPipeline</span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> diffusers.utils <span class="im">import</span> load_image</span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>pipe <span class="op">=</span> Flux2KleinPipeline.from_pretrained(</span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>    <span class="st">"black-forest-labs/FLUX.2-klein-4B"</span>, torch_dtype<span class="op">=</span>torch.bfloat16</span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>pipe.enable_model_cpu_offload()</span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>src <span class="op">=</span> load_image(</span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a>    <span class="st">"https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/diffusers/cat.png"</span></span>
+<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-14"><a href="#cb4-14" aria-hidden="true" tabindex="-1"></a>edited <span class="op">=</span> pipe(</span>
+<span id="cb4-15"><a href="#cb4-15" aria-hidden="true" tabindex="-1"></a>    prompt<span class="op">=</span><span class="st">"Turn this cat into a dog, keep the pose, background and lighting unchanged"</span>,</span>
+<span id="cb4-16"><a href="#cb4-16" aria-hidden="true" tabindex="-1"></a>    image<span class="op">=</span>src,                 <span class="co"># single reference</span></span>
+<span id="cb4-17"><a href="#cb4-17" aria-hidden="true" tabindex="-1"></a>    num_inference_steps<span class="op">=</span><span class="dv">4</span>,</span>
+<span id="cb4-18"><a href="#cb4-18" aria-hidden="true" tabindex="-1"></a>    guidance_scale<span class="op">=</span><span class="fl">1.0</span>,</span>
+<span id="cb4-19"><a href="#cb4-19" aria-hidden="true" tabindex="-1"></a>    generator<span class="op">=</span>torch.Generator(<span class="st">"cuda"</span>).manual_seed(<span class="dv">42</span>),</span>
+<span id="cb4-20"><a href="#cb4-20" aria-hidden="true" tabindex="-1"></a>).images[<span class="dv">0</span>]                    <span class="co"># output size defaults to the reference's (≤ ~1MP after resize)</span></span>
+<span id="cb4-21"><a href="#cb4-21" aria-hidden="true" tabindex="-1"></a>edited.save(<span class="st">"edit_klein4b.png"</span>)</span></code></pre></div></div>
+<p>The model card’s own editing snippet only shows <code>image</code> and <code>prompt</code>. The step and guidance values here mirror its text-to-image settings.</p>
+</section>
+<section id="multi-reference-generation" class="level3">
+<h3 class="anchored" data-anchor-id="multi-reference-generation" id="multi-reference-generation">Multi-reference generation</h3>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> diffusers.utils <span class="im">import</span> load_image</span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>person  <span class="op">=</span> load_image(<span class="st">"person.png"</span>)      <span class="co"># image 1 → T=10</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>jacket  <span class="op">=</span> load_image(<span class="st">"jacket.png"</span>)      <span class="co"># image 2 → T=20</span></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>setting <span class="op">=</span> load_image(<span class="st">"street.png"</span>)      <span class="co"># image 3 → T=30</span></span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>out <span class="op">=</span> pipe(</span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a>    prompt<span class="op">=</span>(</span>
+<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a>        <span class="st">"The person from image 1 wearing the jacket from image 2, "</span></span>
+<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a>        <span class="st">"walking down the street from image 3 at dusk, 35mm photo"</span></span>
+<span id="cb5-11"><a href="#cb5-11" aria-hidden="true" tabindex="-1"></a>    ),</span>
+<span id="cb5-12"><a href="#cb5-12" aria-hidden="true" tabindex="-1"></a>    image<span class="op">=</span>[person, jacket, setting],     <span class="co"># list → multiple references</span></span>
+<span id="cb5-13"><a href="#cb5-13" aria-hidden="true" tabindex="-1"></a>    height<span class="op">=</span><span class="dv">1024</span>, width<span class="op">=</span><span class="dv">768</span>,              <span class="co"># set explicitly; otherwise size follows the reference</span></span>
+<span id="cb5-14"><a href="#cb5-14" aria-hidden="true" tabindex="-1"></a>    num_inference_steps<span class="op">=</span><span class="dv">4</span>,</span>
+<span id="cb5-15"><a href="#cb5-15" aria-hidden="true" tabindex="-1"></a>    guidance_scale<span class="op">=</span><span class="fl">1.0</span>,</span>
+<span id="cb5-16"><a href="#cb5-16" aria-hidden="true" tabindex="-1"></a>).images[<span class="dv">0</span>]</span></code></pre></div></div>
+<ul>
+<li><code>image</code> accepts a list. The klein pipeline enforces <strong>no hard limit</strong> on references, but each one adds tokens and VRAM.</li>
+<li>For FLUX.2 [dev], BFL documents up to 10 references and recommends referring to them <strong>by index (“image 1”) and by description (“the kangaroo”)</strong>, ideally both. klein shares the same family and conditioning scheme, so the same prompting style applies. Quality with many references on a 4B model is not documented, so start with 2 or 3.</li>
+</ul>
+</section>
+<section id="speeding-up-editing-kv-cache-9b-only" class="level3">
+<h3 class="anchored" data-anchor-id="speeding-up-editing-kv-cache-9b-only" id="speeding-up-editing-kv-cache-9b-only">Speeding up editing: KV cache (9B only)</h3>
+<p>Because reference tokens are clean and identical at every step, their attention keys and values can be computed once and reused. BFL ships this as <strong>klein 9B KV</strong> (<code>Flux2KleinKVPipeline</code>): step 0 runs a full pass and caches the reference K/V, and later steps process only target and text tokens. BFL reports a <strong>1.78×</strong> speedup for one 512² reference and <strong>2.66×</strong> for four.</p>
+<p>There is <strong>no official 4B KV checkpoint</strong>; the GitHub variants table lists only 9B KV. BFL’s README even notes that 9B KV is faster than plain 4B for multi-reference editing. If you need fast multi-reference editing under Apache 2.0, you are on plain 4B. BFL has not explained why caching needed a separate checkpoint, which suggests the attention pattern or training differ, so adding KV caching to 4B yourself is untested territory.</p>
+</section>
+<section id="editing-tips" class="level3">
+<h3 class="anchored" data-anchor-id="editing-tips" id="editing-tips">Editing tips</h3>
+<ul>
+<li><strong>Aspect ratio:</strong> references are center-cropped after resizing. Pre-crop important content yourself so the crop doesn’t cut it off.</li>
+<li><strong>Preservation:</strong> say explicitly what to keep (“keep pose, background, lighting”). There is no mask input, so preservation is driven entirely by the prompt and the learned correspondences.</li>
+<li><strong>Masked inpainting:</strong> klein has no mask-based fill mode. Use a dedicated inpainting model if you need pixel-exact preservation outside a mask.</li>
+</ul>
+</section>
+</section>
+<section id="sec-improves" class="level2">
+<h2 class="anchored" data-anchor-id="sec-improves" id="sec-improves">What improves over FLUX.1 and FLUX.2 [dev]</h2>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Improvement</th>
+<th>Mechanism</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>One model for T2I, editing and multi-ref</strong></td>
+<td>References as extra tokens with T-offset RoPE</td>
+<td>No separate Kontext, Fill or Redux models</td>
+</tr>
+<tr class="even">
+<td><strong>Better latent space</strong></td>
+<td>32-channel VAE with REPA-style semantic alignment and BN standardization</td>
+<td>Better reconstruction <em>and</em> easier to learn (gFID 10.1 → 3.7), which matters most for a small model</td>
+</tr>
+<tr class="odd">
+<td><strong>Single LLM text encoder</strong></td>
+<td>Qwen3-4B with three-layer features</td>
+<td>Replaces CLIP + T5; simpler, chat-templated conditioning</td>
+</tr>
+<tr class="even">
+<td><strong>Efficient blocks</strong></td>
+<td>Shared modulation, no biases, fully parallel single blocks, SwiGLU</td>
+<td>More parameters in the compute that matters; fewer, larger matmuls</td>
+</tr>
+<tr class="odd">
+<td><strong>4-step, CFG-free sampling</strong></td>
+<td>Step and guidance distillation</td>
+<td>About 25× fewer network evaluations than Base with CFG</td>
+</tr>
+<tr class="even">
+<td><strong>Resolution- and step-aware schedule</strong></td>
+<td><code>compute_empirical_mu</code> interpolating 10-step and 200-step fits</td>
+<td>Schedule adapts to few-step regimes</td>
+</tr>
+<tr class="odd">
+<td><strong>Permissive license</strong></td>
+<td>Apache 2.0</td>
+<td>The only FLUX.2 model with unrestricted commercial use</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Quality claims:</strong> BFL says klein matches or beats Qwen-based image models at a fraction of the latency and VRAM, and outperforms Z-Image while also supporting multi-reference editing. Their Elo vs latency and VRAM charts come with <strong>no numeric scores</strong> in the text, and I found no independent benchmark of the 4B model specifically. Treat these as vendor claims.</p>
+<p><strong>Where it’s weaker:</strong> per the model card, rendered text can be inaccurate, prompt adherence varies with prompting style, and outputs can amplify training-data biases. BFL positions the 9B model as the higher-quality text-to-image option.</p>
+</section>
+<section id="sec-deploy" class="level2">
+<h2 class="anchored" data-anchor-id="sec-deploy" id="sec-deploy">Licensing, hardware and deployment</h2>
+<section id="license" class="level3">
+<h3 class="anchored" data-anchor-id="license" id="license">License</h3>
+<ul>
+<li><strong>4B and 4B Base: Apache 2.0.</strong> Commercial use, modification and redistribution are allowed.</li>
+<li>9B and 9B Base: FLUX Non-Commercial License (renamed from the FLUX [dev] Non-Commercial License; BFL says there were no material changes).</li>
+<li>FLUX.2 VAE: Apache 2.0.</li>
+<li>The Qwen3 text encoder weights ship inside the klein repo. Check the Qwen3 license terms yourself before redistributing.</li>
+<li>The model card asks deployers to add their own NSFW and protected-content filters, and notes that the BFL API applies C2PA metadata.</li>
+</ul>
+<p><em>Not legal advice. Read the LICENSE files in the repo for your use case.</em></p>
+</section>
+<section id="memory-budget" class="level3">
+<h3 class="anchored" data-anchor-id="memory-budget" id="memory-budget">Memory budget</h3>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>Component</th>
+<th>Params</th>
+<th>bf16 weights</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Flow transformer</td>
+<td>~4B</td>
+<td>~8 GB</td>
+</tr>
+<tr class="even">
+<td>Qwen3 text encoder</td>
+<td>~4B</td>
+<td>~8 GB</td>
+</tr>
+<tr class="odd">
+<td>VAE</td>
+<td>Small</td>
+<td>&lt;1 GB</td>
+</tr>
+</tbody>
+</table>
+<p>Keeping everything resident takes <strong>~16 GB or more</strong>. That’s why the model card enables <code>enable_model_cpu_offload()</code> and quotes ~13 GB, and the README’s “~8 GB” figure most plausibly assumes offloading or encoding text separately. Neither source states its setup.</p>
+</section>
+<section id="making-it-fit-and-making-it-fast" class="level3">
+<h3 class="anchored" data-anchor-id="making-it-fit-and-making-it-fast" id="making-it-fit-and-making-it-fast">Making it fit and making it fast</h3>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="co"># 1. Model offload: only the active component lives on the GPU</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>pipe.enable_model_cpu_offload()</span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a><span class="co"># 2. Encode prompts once and reuse them (handy for interactive UIs)</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>enc <span class="op">=</span> pipe.encode_prompt(prompt<span class="op">=</span><span class="st">"..."</span>, device<span class="op">=</span><span class="st">"cuda"</span>)</span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>prompt_embeds <span class="op">=</span> enc[<span class="dv">0</span>]   <span class="co"># return tuple varies by diffusers version; check it in your install</span></span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>image <span class="op">=</span> pipe(prompt_embeds<span class="op">=</span>prompt_embeds, num_inference_steps<span class="op">=</span><span class="dv">4</span>, guidance_scale<span class="op">=</span><span class="fl">1.0</span>).images[<span class="dv">0</span>]</span></code></pre></div></div>
+<p><strong>Quantized checkpoints</strong> (BFL with NVIDIA, available for all klein variants; measured on RTX 5080/5090, text-to-image at 1024²):</p>
+<ul>
+<li><strong>FP8:</strong> up to 1.6× faster, up to 40% less VRAM</li>
+<li><strong>NVFP4:</strong> up to 2.7× faster, up to 55% less VRAM</li>
+</ul>
+<p><strong>Hosted options:</strong> the BFL API, NVIDIA NIM / build.nvidia.com, Cloudflare Workers AI, and Vercel AI Gateway (listed at $0.014 per megapixel at the time of writing).</p>
+<p><strong>Fine-tuning:</strong> use <strong>4B Base</strong>, not the distilled checkpoint. BFL explicitly positions Base for LoRA and fine-tuning. Training a LoRA directly on the distilled 4-step model risks breaking its few-step behavior.</p>
+</section>
+</section>
+<section id="sec-unknowns" class="level2">
+<h2 class="anchored" data-anchor-id="sec-unknowns" id="sec-unknowns">Known unknowns</h2>
+<p>BFL has not published the following for klein, so be wary of confident blog posts that fill them in:</p>
+<ol type="1">
+<li><strong>Training data</strong> and the <strong>timestep density</strong> <span class="math inline">\(\pi(\sigma)\)</span></li>
+<li>The <strong>distillation algorithm</strong> (adversarial, consistency or other) for steps and guidance</li>
+<li>The <strong>size-distillation recipe</strong>, meaning how 4B was derived from the FLUX.2 base model</li>
+<li>Why reference KV caching needed a <strong>separate 9B KV checkpoint</strong>, and whether 4B could support it</li>
+<li><strong>Exact VRAM</strong> under specific settings (the 13 GB vs 8 GB discrepancy)</li>
+<li><strong>Independent benchmarks</strong> of 4B specifically</li>
+<li>Whether <code>is_distilled</code> is set automatically when loading the distilled repo (pass <code>guidance_scale=1.0</code> regardless)</li>
+</ol>
+</section>
+<section id="sources" class="level2 unnumbered">
+<h2 class="unnumbered anchored" data-anchor-id="sources" id="sources">Sources</h2>
+<ul>
+<li>BFL, <a href="https://bfl.ai/blog/flux2-klein-towards-interactive-visual-intelligence">FLUX.2 [klein]: Towards Interactive Visual Intelligence</a> (15 Jan 2026)</li>
+<li>BFL, <a href="https://bfl.ai/blog/flux-2">FLUX.2: Frontier Visual Intelligence</a> (25 Nov 2025)</li>
+<li>BFL, <a href="https://bfl.ai/techblog/representation-comparison/index.html">Analyzing and Enhancing the Latent Space of FLUX: Representation Comparison</a></li>
+<li>Hugging Face model card, <a href="https://huggingface.co/black-forest-labs/FLUX.2-klein-4B">FLUX.2-klein-4B</a></li>
+<li>Hugging Face model card, <a href="https://huggingface.co/black-forest-labs/FLUX.2-klein-base-4B">FLUX.2-klein-base-4B</a></li>
+<li>Config files in the 4B repo: <code>transformer/config.json</code>, <code>text_encoder/config.json</code>, <code>vae/config.json</code>, <code>scheduler/scheduler_config.json</code></li>
+<li>BFL reference code, <a href="https://github.com/black-forest-labs/flux2">black-forest-labs/flux2</a>, including <code>docs/flux2_klein_kv_cache.md</code></li>
+<li><a href="https://huggingface.co/docs/diffusers/main/en/api/pipelines/flux2">Diffusers Flux2 documentation</a></li>
+<li>Diffusers source: <code>pipelines/flux2/pipeline_flux2_klein.py</code> and <code>schedulers/scheduling_flow_match_euler_discrete.py</code> in <a href="https://github.com/huggingface/diffusers">huggingface/diffusers</a></li>
+<li>Hugging Face, <a href="https://huggingface.co/blog/flux-2">Welcome FLUX.2</a></li>
+<li>NVIDIA, <a href="https://build.nvidia.com/black-forest-labs/flux_2-klein-4b/modelcard">flux.2-klein-4b model card</a></li>
+<li>NVIDIA NeMo, <a href="https://docs.nvidia.com/nemo/automodel/model-coverage/diffusion/black-forest-labs/FLUX.2-dev">FLUX.2-dev architecture table</a></li>
+<li>Vercel AI Gateway, <a href="https://vercel.com/ai-gateway/models/flux-2-klein-4b">FLUX.2 [klein] 4B</a></li>
+<li>VentureBeat, <a href="https://venturebeat.com/technology/black-forest-labs-launches-open-source-flux-2-klein-to-generate-ai-images-in">Black Forest Labs launches open source FLUX.2 [klein]</a></li>
+<li>Esser et al., <a href="https://arxiv.org/abs/2403.03206">Scaling Rectified Flow Transformers for High-Resolution Image Synthesis</a>, ICML 2024</li>
+<li>Greenberg, <a href="https://arxiv.org/abs/2507.09595">Demystifying Flux Architecture</a></li>
+<li>kohya-ss sd-scripts, <a href="https://deepwiki.com/kohya-ss/sd-scripts/6.1-flux-architecture-and-models">FLUX architecture and models</a></li>
+</ul>
+
+
+
+</section>
+</section>
+
+]]></content:encoded>
+    </item>
     <item>
       <title><![CDATA[MobileNetV4: A Practitioner’s Deep-Dive]]></title>
       <link>https://theja-vanka.github.io/blogs/posts/models/mobilenet-v4/mobilenetv4-guide/</link>
@@ -350,6 +1370,7 @@ Figure&nbsp;5: Fig. 4 of the paper: the UIB block (left), its four instantiation
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-uib-mermaid-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-uib-mermaid">flowchart LR
   subgraph UIB["UIB (general form)"]
     direction TB
@@ -893,6 +1914,7 @@ Table&nbsp;8: Einsum optimization (paper Table 17). Same added-latency conventio
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-nas-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-nas">flowchart TD
   A["Stage 1: coarse-grained search&lt;br/&gt;fixed block: IB, expansion 4, 3x3 DW&lt;br/&gt;search 'filter sizes'"] --&gt; B["Stage 2: fine-grained search&lt;br/&gt;per block: presence of 2 DWs (K1, K2)&lt;br/&gt;kernel 3x3 or 5x5 each&lt;br/&gt;expansion held at 4"]
   B --&gt; C["Final UIB macro-architecture&lt;br/&gt;(MNv4-Conv-S/M/L)"]
@@ -1925,6 +2947,7 @@ Table&nbsp;18: Top-1 accuracy by training approach (paper Table 9).
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-distill-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-distill">flowchart LR
   A["Candidate image"] --&gt; B["Augment&lt;br/&gt;(crop + RandAug / Mixup)"] --&gt; C["JPEG encode and decode"] --&gt; D["Teacher: EfficientNet-L2&lt;br/&gt;(480 M params, 290 G MACs, 87.5% top-1)"] --&gt; E["Store softmax over 1000 classes&lt;br/&gt;(soft label)"]
   E --&gt; F["Student training&lt;br/&gt;flip only, dropout in final FC&lt;br/&gt;cross-entropy to soft labels&lt;br/&gt;AdamW + cosine LR + warm-up"]
@@ -2439,6 +3462,7 @@ No other model is both more accurate and faster.
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TB
     subgraph S1["STAGE 1 — 160K steps, ~5 days"]
         direction TB
@@ -2489,6 +3513,7 @@ No other model is both more accurate and faster.
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart LR
     I["RGB image I"] --&gt; E["ℰ_vae"]
     E --&gt; ZI["z_I"]
@@ -2759,6 +3784,7 @@ v = z_I - z_d
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TB
     A["Predicted d̂ and GT d"] --&gt; B["Tile into non-overlapping&lt;br/&gt;K×K blocks, K = 5"]
     B --&gt; C["Per block: 25 predicted values,&lt;br/&gt;25 ground-truth values"]
@@ -3871,6 +4897,7 @@ M = \arg\min_{M \in \mathcal{U}} \langle M, \tilde{C} \rangle - \tau H(M)
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     subgraph Stage1["Stage 1 — Train the Teacher"]
         A["Synthetic images&lt;br/&gt;595K images, 5 datasets&lt;br/&gt;(BlendedMVS, Hypersim, IRS, TartanAir, VKITTI2)"] --&gt; B["Teacher model&lt;br/&gt;DINOv2-G encoder + DPT decoder"]
@@ -4040,6 +5067,7 @@ M = \arg\min_{M \in \mathcal{U}} \langle M, \tilde{C} \rangle - \tau H(M)
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     A["Source images&lt;br/&gt;(keywords generated via GPT-4,&lt;br/&gt;images downloaded from Flickr)"] --&gt; B{"Two annotation pipelines"}
 
@@ -4651,6 +5679,7 @@ M = \arg\min_{M \in \mathcal{U}} \langle M, \tilde{C} \rangle - \tau H(M)
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart LR
     subgraph INPUT["Input"]
         IMG["Input image&lt;br/&gt;800 × 1024"]
@@ -4707,6 +5736,7 @@ M = \arg\min_{M \in \mathcal{U}} \langle M, \tilde{C} \rangle - \tau H(M)
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     A["Location (x, y) on feature map P_i, stride s"] --&gt; B{"Does (x, y) map inside&lt;br/&gt;any ground-truth box?"}
     B -- "No" --&gt; N["Negative sample&lt;br/&gt;c* = 0 (background)"]
@@ -6818,6 +7848,7 @@ A_{ij} &amp; \text{if } A_{ij} \ge p \cdot \max_j(A_{ij}) \\
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TB
     PVA["Prefill stage — compute Post-vision Attention A′&lt;br/&gt;(query window = last τ post-vision tokens)"]:::prefill
     SPARSE["Prefill stage — sparsity-aware budget allocation&lt;br/&gt;score_j := Σᵢ A′ᵢⱼ  →  per-layer sparsity γ′⁽ˡ⁾  →  budget β⁽ˡ⁾"]:::prefill
@@ -6890,6 +7921,7 @@ procedure SkewedCacheBudgetAllocation(Q, K, α, L, H):
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     START(["Input: Q, K ∈ ℝ^(L×H×m×d)&lt;br/&gt;layers L, heads H, post-vision length τ, budget α"]) --&gt; OUTER{"for layer l = 1…L"}
     OUTER --&gt; INNER{"for head h = 1…H"}
@@ -7527,6 +8559,7 @@ Table&nbsp;3: Table 3 — Performance metrics by batch size and prompt length, g
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TB
     IMG["Input image"] --&gt; VE["Visual encoder&lt;br/&gt;(e.g. CLIP ViT-L/14-336)"]
     VE --&gt; PROJ["Projection layer (MLP)"]
@@ -7640,6 +8673,7 @@ Table&nbsp;4: Table — condensed comparison of prior KV-cache compression appro
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     IN["Q, K in HBM"] --&gt; K1["Kernel 1 — Softmax + row-wise stats&lt;br/&gt;(reduction over K dim, Q-dim partitioned, online softmax)&lt;br/&gt;• pre-exp max over K (numerical stability)&lt;br/&gt;• post-exp sum over K (softmax normalizer)"]
     K1 --&gt;|"pre-exp max, post-exp sum&lt;br/&gt;(both O(Q), written to HBM)"| K2["Kernel 2 — Softmax + column-wise stats&lt;br/&gt;(reduction over Q dim, K-dim partitioned;&lt;br/&gt;re-derives softmax from Kernel 1's stats)&lt;br/&gt;• post-softmax sum over Q → avg. attention/token&lt;br/&gt;• count of scores below p·max over Q → sparse count"]
@@ -8420,6 +9454,7 @@ Note
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     PEFT["Parameter-Efficient&lt;br/&gt;Fine-Tuning"] --&gt; ADD[Additive Fine-tuning]
     PEFT --&gt; PART[Partial Fine-tuning]
@@ -8477,6 +9512,7 @@ Note
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TB
     subgraph Additive["Additive Fine-tuning"]
         direction TB
@@ -8521,6 +9557,7 @@ Note
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TB
     X["Input X"] --&gt; MHA["Multi-Head Attention"]
     X --&gt; Add1
@@ -8568,6 +9605,7 @@ Note
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TB
     X["Input X"] --&gt; Q["Q = X W_q"]
     X --&gt; K["K = X W_k"]
@@ -8716,6 +9754,7 @@ Note
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TB
     X["Input X"] --&gt; W["Frozen weight W"]
     X --&gt; Wdown["Trainable A: down-proj (r ≪ d)"]
@@ -10200,6 +11239,7 @@ C = \sum_{i \in N} \mathbf{c}_i\,\alpha_i \prod_{j=1}^{i-1}(1-\alpha_j),
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-pipeline-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-pipeline">flowchart LR
     A["Input images&lt;br/&gt;of a static scene"] --&gt; B["SfM camera&lt;br/&gt;calibration"]
     B --&gt; C["Sparse SfM&lt;br/&gt;point cloud"]
@@ -10352,6 +11392,7 @@ G(x) = e^{-\frac{1}{2}(x-\mu)^{T}\,\Sigma^{-1}\,(x-\mu)}.
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-densify-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-densify">flowchart TD
     A["Refinement iteration&lt;br/&gt;(every 100 iters)"] --&gt; B{"For each Gaussian"}
     B --&gt; C{"alpha &amp;lt; eps_a&lt;br/&gt;or too large?"}
@@ -10378,6 +11419,7 @@ Figure&nbsp;2: Adaptive density control (reconstruction of the paper’s Fig. 4)
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-algo1-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-algo1">flowchart TD
     A["M = SfM points (positions)"] --&gt; B["S, C, A = InitAttributes()&lt;br/&gt;covariances, colors, opacities"]
     B --&gt; C["i = 0"]
@@ -10433,6 +11475,7 @@ Figure&nbsp;3: Optimization and densification loop (Algorithm 1). Initialize fro
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-algo2-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-algo2">flowchart TD
     A["RASTERIZE(w, h, M, S, C, A, V)"] --&gt; B["CullGaussian(p, V)&lt;br/&gt;frustum + guard band"]
     B --&gt; C["M', S' = ScreenspaceGaussians(M,S,V)&lt;br/&gt;EWA projection to 2D"]
@@ -10960,7 +12003,7 @@ Figure&nbsp;4: GPU software rasterization of 3D Gaussians (Algorithm 2). Cull, p
 <section id="segment-anything-sam" class="level1">
 
 <p><img src="https://theja-vanka.github.io/blogs/posts/models/sam/sam.png" class="img-fluid" alt="Segment Anything (SAM)"></p>
-<div class="callout callout-style-default callout-note callout-titled" title="Source">
+<div class="callout callout-style-default callout-note callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
@@ -11017,6 +12060,7 @@ Figure&nbsp;1: Figure 1: SA builds a segmentation foundation model from three in
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-loop-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-loop">flowchart LR
     Task["Promptable segmentation&lt;br/&gt;TASK"]
     Model["SAM&lt;br/&gt;MODEL"]
@@ -11061,6 +12105,7 @@ Figure&nbsp;2: The circular design of the Segment Anything project.
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-task-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-task">flowchart LR
     subgraph Prompts["Prompt types"]
         P1["Foreground / background points"]
@@ -11120,6 +12165,7 @@ Figure&nbsp;4: Figure 4: A heavyweight image encoder produces an image embedding
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-arch-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-arch">flowchart LR
     IMG["Input image"] --&gt; IE["Image encoder&lt;br/&gt;(MAE-pretrained ViT-H,&lt;br/&gt;adapted for high-res)"]
     IE --&gt; EMB["Image embedding&lt;br/&gt;(computed once per image)"]
@@ -11183,6 +12229,7 @@ Figure&nbsp;6: Figure 3: Each column shows three valid masks SAM generates from 
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-engine-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-engine">flowchart TB
     subgraph S1["Stage 1 — Assisted-manual"]
         A1["Annotators click FG/BG points in a browser tool powered by SAM;&lt;br/&gt;refine with brush/eraser. No semantic constraints."]
@@ -11510,6 +12557,7 @@ Figure&nbsp;11: Figure 10: Zero-shot edge prediction on BSDS500. SAM was not tra
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-instance-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-instance">flowchart LR
     IMG["Image"] --&gt; DET["Object detector&lt;br/&gt;(e.g., ViTDet)"]
     DET --&gt; BOX["Detected boxes"]
@@ -11755,6 +12803,7 @@ Assistant: Xc &lt;STOP&gt;</code></pre>
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     A["Image X_v + 5 human captions X_c"] --&gt; B["Symbolic text encoding"]
     B --&gt; C["Captions\n(scene description)"]
@@ -11807,6 +12856,7 @@ Assistant: Xc &lt;STOP&gt;</code></pre>
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart LR
     subgraph Vision["Vision Pathway"]
         Xv["Image X_v"] --&gt; VE["Vision Encoder g(·)\n(CLIP ViT-L/14, frozen)"]
@@ -11858,6 +12908,7 @@ p({\bf X}_a \mid {\bf X}_v, {\bf X}_{\text{instruct}}) = \prod_{i=1}^{L} p_\thet
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     Start(("Pretrained\nCLIP ViT-L/14 + Vicuna")) --&gt; S1
 
@@ -12142,6 +13193,7 @@ p({\bf X}_a \mid {\bf X}_v, {\bf X}_{\text{instruct}}) = \prod_{i=1}^{L} p_\thet
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     Q["ScienceQA question"] --&gt; L["LLaVA prediction"]
     Q --&gt; G["Text-only GPT-4 prediction"]
@@ -12335,6 +13387,7 @@ p({\bf X}_a \mid {\bf X}_v, {\bf X}_{\text{instruct}}) = \prod_{i=1}^{L} p_\thet
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart LR
     A["CC3M\n~3.3M image-caption pairs\n108,182 unique noun phrases"] --&gt; B["spaCy noun-phrase extraction\n+ frequency counting"]
     B --&gt; C{"Frequency check"}
@@ -12590,6 +13643,7 @@ x_t = (1-t)\,x_0 + t\,x_1,\qquad x_0 \sim \mathcal{N}(0, I),\quad x_1 \sim p_{\t
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-toparch-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-toparch">flowchart LR
     P["Text Prompt"] --&gt; TE["Text Encoders (CLIP + T5)"]
     TE --&gt; EMB["Text Embeddings"]
@@ -12636,6 +13690,7 @@ Figure&nbsp;1: High-level FLUX.1 architecture — text and latent image embeddin
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-pipeline-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-pipeline">flowchart TD
     subgraph INIT["Initiation and Pre-processing"]
         TXT["text"] --&gt; T5["T5 Encoder"]
@@ -12725,6 +13780,7 @@ Figure&nbsp;2: FLUX.1 sampling pipeline — the noisy latent z_t (hidden_state_t
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-transformer-overview-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-transformer-overview">flowchart TD
     A["Per-Iteration Pre-process (build temb + pos_embeds)"] --&gt; B["19 x Double-Stream Blocks (separate weights per modality)"]
     B --&gt; C["Concatenate image + text token streams"]
@@ -12762,6 +13818,7 @@ Figure&nbsp;3: FLUX transformer, high-level overview (reinterpreted from Figure 
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-preprocess-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-preprocess">flowchart TD
     HS["hidden_states (z_t)"] --&gt; LP1["Linear Projection to 3072-dim"]
     EHS["encoder_hidden_states (T5)"] --&gt; LP2["Linear Projection to 3072-dim"]
@@ -12815,6 +13872,7 @@ Figure&nbsp;4: Per-iteration inputs pre-process: building temb and pos_embeds (r
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-doublestream-a-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-doublestream-a">flowchart TD
     subgraph LATENT["Latent Stream"]
         L0["Latent tokens"] --&gt; LADALN["AdaLN (modulated by temb)"]
@@ -12861,6 +13919,7 @@ Figure&nbsp;5: Double-Stream Attention Block: latent and prompt embeddings are p
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-doublestream-b-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-doublestream-b">flowchart LR
     IMGQKV["Image Q, K, V"] --&gt; CAT["Concatenated token sequence"]
     TXTQKV["Text Q, K, V"] --&gt; CAT
@@ -12883,6 +13942,7 @@ Figure&nbsp;6: Joint attention over the concatenation of image and text tokens (
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-adaln-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-adaln">flowchart TD
     IN["Input tensor"] --&gt; NORM["LayerNorm (no learned affine params)"]
     COND["Conditioning vector (temb)"] --&gt; LINP["Linear Projection"]
@@ -12912,6 +13972,7 @@ Figure&nbsp;7: AdaLN layer: MSA and MLP modulation parameters are computed from 
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-singlestream-a-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-singlestream-a">flowchart TD
     IN["Concatenated latent + text tokens"] --&gt; ADALN["Shared AdaLN"]
     ADALN --&gt; QKV["Shared Q, K, V projection"]
@@ -12938,6 +13999,7 @@ Figure&nbsp;8: Single-Stream Attention Block: latent and prompt embeddings are p
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-singlestream-b-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-singlestream-b">flowchart LR
     CATIN["Concatenated latent + text representation"] --&gt; QP["Q projection"]
     CATIN --&gt; KP["K projection"]
@@ -13127,6 +14189,7 @@ Table&nbsp;1: Comparison between Double-Stream and Single-Stream blocks in FLUX.
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart LR
     subgraph S1["Stage 1 — trained once"]
         A[Pixel-space image] --&gt;|"perceptual\ncompression"| B["Latent code z\n(small, smooth space)"]
@@ -13202,6 +14265,7 @@ L_{LDM} := \mathbb{E}_{\mathcal{E}(x),\,\epsilon \sim \mathcal{N}(0,1),\,t}\Big[
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TB
     subgraph Training
         direction LR
@@ -13221,6 +14285,7 @@ L_{LDM} := \mathbb{E}_{\mathcal{E}(x),\,\epsilon \sim \mathcal{N}(0,1),\,t}\Big[
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart LR
     N["z_T ~ N(0, I)\n(pure noise latent)"] --&gt;|"reverse diffusion,\nT denoising steps\nwith ε_θ"| Z0["z_0\n(denoised latent)"]
     Z0 --&gt;|"frozen decoder 𝒟"| IMG["generated image"]
@@ -13253,6 +14318,7 @@ L_{LDM} := \mathbb{E}_{\mathcal{E}(x),\,y,\,\epsilon\sim\mathcal{N}(0,1),\,t}\Bi
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TB
     IMG["Input image x\n(pixel space)"] --&gt;|"encoder ℰ"| Z["latent z"]
     Z --&gt; NOISE["diffusion process\n(forward: add noise)"]
@@ -13755,6 +14821,7 @@ return x_{tau_0}  # = x0</code></pre>
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">graph LR
   subgraph "Markovian diffusion (DDPM)"
     direction LR
@@ -13772,6 +14839,7 @@ return x_{tau_0}  # = x0</code></pre>
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">graph LR
   subgraph "Non-Markovian inference (DDIM family)"
     direction LR
@@ -13803,6 +14871,7 @@ return x_{tau_0}  # = x0</code></pre>
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">graph LR
   subgraph "Accelerated sampling trajectory, tau = [1, 3]"
     direction LR
@@ -13892,6 +14961,7 @@ return x_{tau_0}  # = x0</code></pre>
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart LR
     X0["x0 (data)"] -- "q(x1|x0)" --&gt; X1["x1"]
     X1 -- "q(x2|x1)" --&gt; X2["x2"]
@@ -13983,6 +15053,7 @@ return x_0</code></pre>
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     Start(["Sample x_T ~ N(0, I)"]) --&gt; Loop{"t = T ... 1"}
     Loop --&gt; Predict["Network predicts noise: epsilon_theta(x_t, t)"]
@@ -16268,7 +17339,7 @@ O_i \leftarrow \frac{O_i}{\ell_i}
 <p>The last several years have witnessed a remarkable transformation in artificial intelligence driven by the emergence of large-scale pre-trained models. Large language models (LLMs) such as LLaMA 2 and GPT-4 have demonstrated an extraordinary capacity for language understanding, reasoning, and generation; while large vision-language models (VLMs) such as BLIP-2, PaLM-E, PaLI-X, and PaliGemma have extended these capabilities to the joint understanding of visual and linguistic information. These advances have catalysed a parallel revolution in robotics, where practitioners are increasingly asking: can we build generalist robots that understand natural language, perceive their environment richly, and produce flexible, reliable actions — all within a single unified model?</p>
 <p>Early attempts to bring LLMs and VLMs into robotics decoupled reasoning from action. In these modular pipelines, a VLM would interpret an instruction and scene, then select from a library of hand-coded motion primitives or pre-trained skill policies. While effective for a narrow repertoire of predefined tasks, such systems were inherently limited: generalisation depended entirely on the breadth of the skill library, and any task outside that library required significant manual engineering.</p>
 <p>To overcome these limitations, a growing body of research focuses on <strong>Vision-Language-Action (VLA) models</strong> — systems that jointly learn visual perception, language grounding, and robot action generation within a single end-to-end model. By training on large, diverse datasets spanning multiple tasks, environments, and robot embodiments, VLAs aim to produce generalist robot policies capable of handling novel instructions and scenes with minimal or no additional fine-tuning.</p>
-<div class="callout callout-style-default callout-tip callout-titled" title="Definition: Vision-Language-Action (VLA) Model">
+<div class="callout callout-style-default callout-tip callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
@@ -16299,7 +17370,7 @@ O_i \leftarrow \frac{O_i}{\ell_i}
 <p>Training VLA models requires large-scale, diverse, and well-annotated datasets that simultaneously align visual observations, natural language instructions, and robot actions. In practice, however, datasets satisfying all three modalities are extremely limited in scale and diversity.</p>
 <p>Vision-language datasets such as COCO Captions or web-scale corpora offer broad linguistic grounding but lack the <strong>action grounding</strong> that robotics requires. Conversely, robot demonstration datasets collected through teleoperation contain rich motor information but are typically confined to narrow task distributions with limited linguistic variability.</p>
 <p>This mismatch creates two distinct bottlenecks. First, models pre-trained on vision-language internet data may not transfer effectively to robotic manipulation tasks due to the lack of motor grounding and the substantial domain gap between internet imagery and close-up, manipulator-centric robot views. Second, collecting high-quality robot demonstrations via teleoperation is expensive, physically demanding, and difficult to scale — challenges compounded when additional modalities (tactile, acoustic, 3D) are required.</p>
-<div class="callout callout-style-default callout-warning callout-titled" title="Data Bottleneck">
+<div class="callout callout-style-default callout-warning callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
@@ -16366,7 +17437,7 @@ O_i \leftarrow \frac{O_i}{\ell_i}
 <h3 class="anchored" data-anchor-id="hierarchical-policy-architectures" id="hierarchical-policy-architectures">Hierarchical Policy Architectures</h3>
 <p><strong>π₀.₅</strong> (2025) combines a FAST (Frequency-based Action Sequence Tokenisation) high-level action token generator — applying Discrete Cosine Transform along the temporal axis to compress action sequences — with a flow-matching low-level controller.</p>
 <p><strong>GR00T N1</strong> (NVIDIA, 2025) integrates LAPA-style latent action pre-training, RDT-1B-style diffusion generation, and π₀-style flow-matching control into a multi-stage hierarchical policy generalising across robot platforms.</p>
-<div class="callout callout-style-default callout-note callout-titled" title="Architectural Trend">
+<div class="callout callout-style-default callout-note callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
@@ -16456,7 +17527,7 @@ Table&nbsp;1: Overview of the seven sensorimotor VLA architectural families
 </div>
 </figure>
 </div>
-<div class="callout callout-style-default callout-tip callout-titled" title="Architecture Selection Heuristic">
+<div class="callout callout-style-default callout-tip callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
@@ -16560,7 +17631,7 @@ Table&nbsp;2: Visual encoders used across VLA models
 <li><strong>Diffusion / flow matching</strong> — Non-autoregressive generation of continuous action chunks; flow matching (π₀) requires fewer denoising steps than diffusion, enabling ≥50 Hz control.</li>
 <li><strong>Latent action representations</strong> — Discrete tokens learned from unlabelled video (LAPA, UniVLA); action head replaced and fine-tuned for robot control post-training.</li>
 </ol>
-<div class="callout callout-style-default callout-note callout-titled" title="Cross-Embodiment Action Representation">
+<div class="callout callout-style-default callout-note callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
@@ -16668,7 +17739,7 @@ Table&nbsp;3: Fine-tuning strategies for VLA post-training
 <li><strong>FAST tokenisation:</strong> DCT + BPE compression of action sequences; dramatically reduces token length and improves control frequency.</li>
 <li><strong>Model quantisation / distillation:</strong> Enable on-robot inference at embedded hardware resource budgets.</li>
 </ul>
-<div class="callout callout-style-default callout-tip callout-titled" title="Inference Frequency Guidelines">
+<div class="callout callout-style-default callout-tip callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
@@ -16756,7 +17827,7 @@ Table&nbsp;4: Data collection methods for VLA training
 </section>
 <section id="data-augmentation" class="level3">
 <h3 class="anchored" data-anchor-id="data-augmentation" id="data-augmentation">Data Augmentation</h3>
-<div class="callout callout-style-default callout-note callout-titled" title="Key Augmentation Strategies">
+<div class="callout callout-style-default callout-note callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
@@ -16790,7 +17861,7 @@ Table&nbsp;4: Data collection methods for VLA training
 </section>
 <section id="evaluation-benchmarks" class="level3">
 <h3 class="anchored" data-anchor-id="evaluation-benchmarks" id="evaluation-benchmarks">Evaluation Benchmarks</h3>
-<div class="callout callout-style-default callout-warning callout-titled" title="Evaluation Standardisation Gap">
+<div class="callout callout-style-default callout-warning callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
@@ -16881,7 +17952,7 @@ Table&nbsp;5: Major simulation evaluation benchmarks for VLA
 </section>
 <section id="sec-recommendations" class="level2">
 <h2 class="anchored" data-anchor-id="sec-recommendations" id="sec-recommendations">Recommendations for Practitioners</h2>
-<div class="callout callout-style-default callout-tip callout-titled" title="Architecture Selection">
+<div class="callout callout-style-default callout-tip callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
@@ -16894,7 +17965,7 @@ Table&nbsp;5: Major simulation evaluation benchmarks for VLA
 <p>For most single-robot manipulation tasks, a <strong>VLM + Flow Matching Action Head</strong> (architecture 6, e.g., π₀-style) offers the best balance of semantic understanding, smooth control, and real-time capability. For long-horizon or multi-task deployments, consider a <strong>hierarchical VLM + Diffusion Transformer</strong> (architecture 7, e.g., GR00T N1-style). For resource-constrained on-robot inference, use smaller VLM backbones (SmolVLA, TinyVLA) with FAST tokenisation.</p>
 </div>
 </div>
-<div class="callout callout-style-default callout-tip callout-titled" title="Data Strategy">
+<div class="callout callout-style-default callout-tip callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
@@ -16912,7 +17983,7 @@ Table&nbsp;5: Major simulation evaluation benchmarks for VLA
 </ul>
 </div>
 </div>
-<div class="callout callout-style-default callout-tip callout-titled" title="Training Pipeline">
+<div class="callout callout-style-default callout-tip callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
@@ -16930,7 +18001,7 @@ Table&nbsp;5: Major simulation evaluation benchmarks for VLA
 </ul>
 </div>
 </div>
-<div class="callout callout-style-default callout-warning callout-titled" title="Deployment Safety">
+<div class="callout callout-style-default callout-warning callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
@@ -16989,7 +18060,7 @@ Table&nbsp;5: Major simulation evaluation benchmarks for VLA
 <h2 class="anchored" data-anchor-id="sec-conclusion" id="sec-conclusion">Conclusion</h2>
 <p>Vision-Language-Action models represent a paradigm shift in robot learning — from narrow, task-specific controllers to generalist policies that unify perception, language grounding, and motor control within a single scalable model. The field has progressed rapidly from early CNN-based proofs of concept (CLIPort) through transformer-based unified policies (RT-1, RT-2, OpenVLA) to diffusion and flow-matching architectures (Octo, RDT-1B, π₀) and sophisticated hierarchical control systems (π₀.₅, GR00T N1).</p>
 <p>This survey has provided a comprehensive, full-stack review of VLAs, covering a formal definition and taxonomy of VLA model classes; the principal architectural patterns and their evolutionary trajectory; modality-specific processing choices for vision, language, action, and auxiliary inputs; training paradigms from imitation learning and self-supervised world model pre-training to online reinforcement learning; the ecosystem of robot platforms, data collection methods, publicly available datasets, and evaluation benchmarks; practical guidance for deploying VLAs on real robotic systems; and open challenges and future research directions spanning data, reasoning, safety, and evaluation.</p>
-<div class="callout callout-style-default callout-note callout-titled" title="Open Challenges Summary">
+<div class="callout callout-style-default callout-note callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
@@ -17196,6 +18267,7 @@ Table&nbsp;5: Major simulation evaluation benchmarks for VLA
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     A([Images]) --&gt; B[Model Inference]
     B --&gt; C1[(Milvus Collection)]
@@ -17227,6 +18299,7 @@ Table&nbsp;5: Major simulation evaluation benchmarks for VLA
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart LR
     T0[Loop 0: Train Model] --&gt; I0[Infer on Eval Set]
     I0 --&gt; E0[Find Errors in Milvus]
@@ -17357,6 +18430,7 @@ docker ps | grep milvus</code></pre>
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">stateDiagram-v2
     [*] --&gt; Indexed: run_inference_and_index()
     Indexed --&gt; QueryResult: scalar filter query
@@ -17446,6 +18520,7 @@ Note
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart LR
     A[Input Image Batch] --&gt; B[Backbone Layers]
     B --&gt; C[avgpool Layer]
@@ -17615,6 +18690,7 @@ Important
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     A[All Indexed Samples] --&gt; B{correct == False?}
     B --&gt;|No| C[Skip - Correctly Predicted]
@@ -17715,6 +18791,7 @@ Important
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     A[All Error Embeddings] --&gt; B[Compute Centroid]
     B --&gt; C[ANN Search from Centroid]
@@ -17831,6 +18908,7 @@ Important
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">sequenceDiagram
     participant M as Milvus
     participant S as Staging Dir
@@ -17936,6 +19014,7 @@ Warning
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart LR
     A[annotations_export.json] --&gt; B[Parse milvus_id + corrected_label]
     B --&gt; C[Fetch Full Records by ID]
@@ -18029,6 +19108,7 @@ Warning
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     A[(Milvus Collection)] --&gt; B{Query: split == train}
     A --&gt; C{Query: annotated == True}
@@ -18175,6 +19255,7 @@ Warning
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     A[Load Checkpoint] --&gt; B[Freeze Backbone]
     B --&gt; C[Epochs 1 to FREEZE_EPOCHS]
@@ -18306,6 +19387,7 @@ Warning
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart LR
     A[(loop_iter == 0)] --&gt; C[Query errors]
     B[(loop_iter == 1)] --&gt; D[Query errors]
@@ -18411,6 +19493,7 @@ Warning
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     A[Start Loop Iteration N] --&gt; B[Query errors where loop_iter == N-1]
     B --&gt; C{Any unannotated errors?}
@@ -18609,6 +19692,7 @@ Warning
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart LR
     A[Need New Field?] --&gt; B{Schema Already Created?}
     B --&gt;|No| C[Add field in FieldSchema list before create_collection]
@@ -19058,6 +20142,7 @@ Warning
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     A[Raw Data] --&gt; B["PyTorch Encoder
     CNN / Transformer / MLP"]
@@ -19230,6 +20315,7 @@ PyMilvus version: 2.4.1</code></pre>
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart LR
     subgraph Client["Client Layer"]
         PY[PyMilvus SDK]
@@ -19410,6 +20496,7 @@ docker compose ps     # verify all three containers are running</code></pre>
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart LR
     IMG["Input Image
     3 x 224 x 224"] --&gt; BB["ResNet-50 Backbone
@@ -19611,6 +20698,7 @@ Tip
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     DL[DataLoader batch] --&gt; FWD[Model forward pass]
     FWD --&gt; EMB[Embeddings tensor]
@@ -19708,6 +20796,7 @@ Tip
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart LR
     A[Anchor embedding] --&gt; SEARCH["Milvus ANN search
     top-k results"]
@@ -19870,6 +20959,7 @@ Tip
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     VAL[Val image] --&gt; ENC[Encode with model]
     ENC --&gt; SEARCH[Search Milvus train split, top-k neighbors]
@@ -19993,6 +21083,7 @@ Tip
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     START([Choose re-index strategy]) --&gt; Q1{Dataset size}
     Q1 -- "&lt; 500K" --&gt; FULL[Strategy 1: Full Re-Index - Delete all, re-embed all]
@@ -20099,6 +21190,7 @@ Tip
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart LR
     MODEL[Trained PyTorch Model] --&gt; JIT[TorchScript Export .torchscript.pt]
     MODEL --&gt; ONNX[ONNX Export .onnx]
@@ -20519,6 +21611,7 @@ Note
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-timeline-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-timeline">timeline
     title LeNet Family History
     1989 : LeNet-1
@@ -20575,6 +21668,7 @@ Figure&nbsp;1: The LeNet family timeline from 1989 to 1998.
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-architecture-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-architecture">flowchart TD
     INPUT["🖼️ INPUT 32×32×1"]:::input
     C1["C1 — Convolutional 6 filters · 5×5 · stride 1 📐 28×28×6"]:::conv
@@ -20667,6 +21761,7 @@ Table&nbsp;1: Layer C1 specification
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-c1-flow-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-c1-flow">flowchart LR
     subgraph IN["Input Image"]
         direction TB
@@ -20704,7 +21799,7 @@ Figure&nbsp;3: C1 kernel sliding across the 32×32 input to produce a 28×28 fea
 </div>
 </div>
 <p>Filters at this stage tend to learn low-level features: oriented edges, blobs, corners, and gradients.</p>
-<div class="callout callout-style-default callout-tip callout-titled" title="Key Insight: Weight Sharing">
+<div class="callout callout-style-default callout-tip callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
@@ -20825,7 +21920,7 @@ Table&nbsp;3: Layer C3 specification
 </figure>
 </div>
 <p>C3 applies 16 filters to the 14×14×6 feature maps from S2. Each filter produces a 10×10 output (14 − 5 + 1 = 10).</p>
-<div class="callout callout-style-default callout-note callout-titled" title="Sparse Connectivity Table">
+<div class="callout callout-style-default callout-note callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
@@ -20933,7 +22028,7 @@ Table&nbsp;5: Layer C5 specification
 </figure>
 </div>
 <p>C5 is technically a convolutional layer, but because the input is exactly 5×5 and the kernel is 5×5, the output collapses to 1×1. It is mathematically identical to a fully connected layer operating on the flattened 400-dimensional vector.</p>
-<div class="callout callout-style-default callout-tip callout-titled" title="Fully Convolutional Design">
+<div class="callout callout-style-default callout-tip callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
@@ -21343,6 +22438,7 @@ Table&nbsp;9: Historical MNIST performance comparison
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-hierarchy-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-hierarchy">flowchart LR
     A["🔲 Raw Pixels 32×32"]
     B["📏 Edges &amp; Gradients C1 · 28×28×6"]
@@ -21762,7 +22858,7 @@ Table&nbsp;10: Comparison of LeNet-5 with major CNN architectures
 </section>
 <section id="sec-limitations" class="level2">
 <h2 class="anchored" data-anchor-id="sec-limitations" id="sec-limitations">Limitations of LeNet</h2>
-<div class="callout callout-style-default callout-warning callout-titled" title="Known Limitations">
+<div class="callout callout-style-default callout-warning callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
@@ -21793,7 +22889,7 @@ Table&nbsp;10: Comparison of LeNet-5 with major CNN architectures
 <li><strong>Gradient-based optimization</strong> of every layer jointly was validated by LeNet and is now universal.</li>
 </ul>
 <p>Yann LeCun went on to lead AI research at Meta and win the <strong>2018 Turing Award</strong> (with Geoffrey Hinton and Yoshua Bengio) — in large part for the ideas demonstrated in LeNet.</p>
-<div class="callout callout-style-default callout-note callout-titled" title="Historical Significance">
+<div class="callout callout-style-default callout-note callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
@@ -23003,6 +24099,7 @@ Note
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">%%{init: {
   "theme": "base"
 }}%%
@@ -23287,6 +24384,7 @@ flowchart LR
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     A["Trained PyTorch Model (.pth weights)"] --&gt; B{"Export Strategy?"}
     B --&gt; C["Tracing torch.onnx.export"]
@@ -23382,7 +24480,7 @@ flowchart LR
 <span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>    dummy_input,</span>
 <span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>)</span>
 <span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a>export_output.save(<span class="st">"resnet18_cifar10_dynamo.onnx"</span>)</span></code></pre></div></div>
-<div class="callout callout-style-default callout-tip callout-titled" title="When to use tracing vs. dynamo">
+<div class="callout callout-style-default callout-tip callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
@@ -23461,6 +24559,7 @@ flowchart LR
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     A["Exported .onnx file"] --&gt; B["Structural Validation onnx.checker.check_model"]
     B --&gt; C{"Valid?"}
@@ -23577,6 +24676,7 @@ flowchart LR
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart LR
     A["FP32 ONNX Model"] --&gt; B["Graph Optimization ORT_ENABLE_ALL"]
     B --&gt; C["Constant Folding pre-compute static subgraphs"]
@@ -23696,7 +24796,7 @@ flowchart LR
 <span id="cb19-8"><a href="#cb19-8" aria-hidden="true" tabindex="-1"></a>)</span>
 <span id="cb19-9"><a href="#cb19-9" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb19-10"><a href="#cb19-10" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"Dynamic INT8 quantization complete ✓"</span>)</span></code></pre></div></div>
-<div class="callout callout-style-default callout-tip callout-titled" title="Static vs. Dynamic Quantization">
+<div class="callout callout-style-default callout-tip callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
@@ -23829,6 +24929,7 @@ flowchart LR
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     A["Inference Request"] --&gt; B["Try EP #1 e.g. CUDAExecutionProvider"]
     B --&gt; C{"Operator supported?"}
@@ -24016,6 +25117,7 @@ flowchart LR
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     A["Input Image BGR uint8"] --&gt; B["BGR → RGB cv2.cvtColor"]
     B --&gt; C["Letterbox Resize 640×640 with padding"]
@@ -24262,6 +25364,7 @@ flowchart LR
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     A["Optimized ONNX Model"] --&gt; B{"Deployment Target?"}
 
@@ -24426,6 +25529,7 @@ flowchart LR
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     A["Inference produces bad results or crashes"] --&gt; B{"Error type?"}
 
@@ -24610,7 +25714,7 @@ Warning
 </ol>
 <p>With these tools in hand, a model trained on a research GPU cluster can be reliably deployed on everything from a server rack to a Raspberry Pi to a browser tab.</p>
 <hr>
-<div class="callout callout-style-default callout-note callout-titled" title="Version Compatibility">
+<div class="callout callout-style-default callout-note callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
 <i class="callout-icon"></i>
@@ -26748,6 +27852,7 @@ Warning
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">graph TD
     A["Client (SDK / REST)"]
     B["Access Layer (Proxy nodes — load balancing, routing)"]
@@ -26885,6 +27990,7 @@ d(a, b) = 1 - \frac{a \cdot b}{\|a\| \, \|b\|}
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">graph LR
     A["Raw Image (or frame)"]
     B["Embedding Model (CNN, ViT, etc.)"]
@@ -27966,6 +29072,7 @@ GPU available?                 → GPU_CAGRA or GPU_IVF_FLAT</code></pre>
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">graph TD
     A["User uploads query image"]
     B["Embedding Model (ResNet, CLIP, DINOv2, etc.)"]
@@ -28419,6 +29526,7 @@ GPU available?                 → GPU_CAGRA or GPU_IVF_FLAT</code></pre>
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">graph TD
     A["Input Image"]
     B["Object Detector YOLO, Faster R-CNN, DETR, etc."]
@@ -30206,6 +31314,7 @@ Warning
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-trigger-map-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-trigger-map">flowchart TD
     PR["🔀 Pull Request opened / updated"]
     MERGE["✅ Merge to main"]
@@ -30537,6 +31646,7 @@ Figure&nbsp;1: GitHub event → workflow mapping
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-promotion-ladder-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-promotion-ladder">flowchart TD
     RUN["🏋️ Training Run (GitHub Actions · GPU runner)"]
     STAGING["📦 Staging registered candidate model"]
@@ -30698,6 +31808,7 @@ Figure&nbsp;2: MLFlow model registry stage promotion pipeline
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-s3-layout-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-s3-layout">flowchart TD
     BUCKET["🪣 s3://your-bucket/mlflow/"]
     EXP["{experiment_id}/"]
@@ -34072,6 +35183,7 @@ Table&nbsp;1: Language Comparison Summary
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">graph TD
     A[Frontend Language] --&gt; B[Embedded DSL]
     A --&gt; C[Generation Primitives]
@@ -34106,6 +35218,7 @@ Table&nbsp;1: Language Comparison Summary
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">graph TD
     A[Backend Runtime] --&gt; B[RadixAttention]
     A --&gt; C[Zero-overhead Scheduler]
@@ -34385,6 +35498,7 @@ Table&nbsp;1: Language Comparison Summary
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">graph TD
     A[Input Prompts] --&gt; B[Radix Tree]
     B --&gt; C[Shared Prefixes]
@@ -35284,6 +36398,7 @@ Table&nbsp;1: Language Comparison Summary
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">graph LR
     A[Input] --&gt; B[Embedding]
     B --&gt; C[Mamba Blocks]
@@ -38221,6 +39336,7 @@ Table&nbsp;1: Quantization bit-width comparison
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     A[Start Training] --&gt; B{Pruning Strategy}
     B --&gt;|One-Shot| C[Remove All Weights at Once]
@@ -38555,6 +39671,7 @@ Table&nbsp;2: Model compression tools comparison
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">graph TD
     A[Model Compression] --&gt; B[Neural Architecture Search]
     A --&gt; C[Federated Learning]
@@ -39114,6 +40231,7 @@ Q^*(s,a) = \sum_{s'} P(s'|s,a)[R(s,a,s') + γ \max_{a'} Q^*(s',a')]
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">timeline
     title Evolution of DINO Models
     
@@ -39211,6 +40329,7 @@ Q^*(s,a) = \sum_{s'} P(s'|s,a)[R(s,a,s') + γ \max_{a'} Q^*(s',a')]
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart LR
     A[Input Image] --&gt; B[Patch Embedding]
     B --&gt; C[Positional Encoding]
@@ -42399,6 +43518,7 @@ Parameter reduction: 95.8%</code></pre>
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart TD
     A[Image Input] --&gt; B[Vision&lt;br/&gt;Encoder]
     C[Text Input] --&gt; D[Text&lt;br/&gt;Encoder]
@@ -45459,6 +46579,7 @@ Figure&nbsp;4: LoRA Monitoring Dashboard
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">gantt
     title LoRA Research Timeline
     dateFormat  YYYY-MM
@@ -46482,6 +47603,7 @@ Table&nbsp;2: Control Weight Guidelines
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart LR
     A[Random Noise] --&gt; B[Text Encoding]
     B --&gt; C[Iterative Denoising]
@@ -48407,6 +49529,7 @@ Table&nbsp;2: DenseNet vs ResNet Comparison
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-densenet-architecture-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-densenet-architecture">graph TD
     A[Input Image] --&gt; B[Initial Conv Layer]
     B --&gt; C[Dense Block 1]
@@ -48489,6 +49612,7 @@ x_l = H_l([x_0, x_1, ..., x_{l-1}])
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-gradient-flow-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-gradient-flow">graph LR
     subgraph id2[Traditional Network]
         A1[Layer 1] --&gt; A2[Layer 2] --&gt; A3[Layer 3] --&gt; A4[Layer 4]
@@ -48732,6 +49856,7 @@ Figure&nbsp;3: ImageNet top-1 error rates vs number of parameters for different 
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-applications-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div>
+
 <pre class="mermaid mermaid-js" data-label="fig-applications">mindmap
   root((DenseNet Applications))
     Classification
@@ -51756,6 +52881,7 @@ Table&nbsp;1: Key hyperparameters for GShard training
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">graph LR
     A[Input] --&gt; B[Level 1 Gate]
     B --&gt; C[Expert Cluster 1]
@@ -72819,6 +73945,7 @@ Table&nbsp;1: Key PyTorch Ecosystem Libraries
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">graph LR
     A[Data Ingestion] --&gt; B[Data Preprocessing]
     B --&gt; C[Feature Engineering]
@@ -72914,6 +74041,7 @@ Table&nbsp;1: Key PyTorch Ecosystem Libraries
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">graph LR
     A[Model Registry] --&gt; B[Canary Deployment]
     A --&gt; C[A/B Testing]
@@ -79821,6 +80949,7 @@ http {
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">flowchart LR
     A[Input Image 224×224] --&gt; B[Divide into 16×16 patches]
     B --&gt; C[196 patches]
@@ -79884,6 +81013,7 @@ http {
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">graph LR
     A[Input Patches] --&gt; B[Patch Embedding]
     B --&gt; C[Add Position Encoding]
@@ -80115,6 +81245,7 @@ Table&nbsp;1: ViT Model Variants
 <div>
 <p></p><figure class="figure"><p></p>
 <div>
+
 <pre class="mermaid mermaid-js">mindmap
   root((ViT Applications))
     Object Detection
