@@ -6,7 +6,2074 @@
     <description>Applied Scientist and Machine Learning Engineer writing about ML research, model deployment, and production systems.</description>
     <language>en-us</language>
     <atom:link href="https://theja-vanka.github.io/blogs/feed.xml" rel="self" type="application/rss+xml"/>
-    <lastBuildDate>Mon, 14 Dec 2026 15:30:37 GMT</lastBuildDate>
+    <lastBuildDate>Fri, 18 Dec 2026 01:12:53 GMT</lastBuildDate>
+    <item>
+      <title><![CDATA[LiteRT: A Practical Guide to On-Device ML and GenAI]]></title>
+      <link>https://theja-vanka.github.io/blogs/posts/deployment/litert/litert-comprehensive/</link>
+      <guid isPermaLink="true">https://theja-vanka.github.io/blogs/posts/deployment/litert/litert-comprehensive/</guid>
+      <pubDate>Fri, 18 Dec 2026 00:00:00 GMT</pubDate>
+      <description><![CDATA[Conversion, quantization, hardware acceleration, on-device GenAI and profiling]]></description>
+      <category>research</category>
+      <category>intermediate</category>
+      <content:encoded><![CDATA[
+
+
+
+
+
+
+<section id="litert-a-practical-guide-to-on-device-ml-and-genai" class="level1">
+
+<p><img src="https://theja-vanka.github.io/blogs/posts/deployment/litert/litert-comprehensive/litert.png" class="img-fluid" alt="LiteRT: A Practical Guide to On-Device ML and GenAI"></p>
+<div class="callout callout-style-default callout-important callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Important</span>Snapshot, not a contract
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>Last researched 18 December 2026 against the official Google AI Edge documentation. LiteRT changes quickly, so check version numbers and package names against the release you use. Section 13 lists every inconsistency found in the sources.</p>
+</div>
+</div>
+<section id="how-to-read-this-guide" class="level2 unnumbered">
+<h2 class="unnumbered anchored" data-anchor-id="how-to-read-this-guide" id="how-to-read-this-guide">How to read this guide</h2>
+<p>This guide is organised around the decisions you actually have to make when shipping a model to a device:</p>
+<ol type="1">
+<li>Which runtime do I use? (LiteRT, LiteRT-LM, or something higher level)</li>
+<li>How do I get my model into <code>.tflite</code> / <code>.litertlm</code>?</li>
+<li>How do I shrink it without wrecking accuracy?</li>
+<li>Which accelerator do I target, and how do I keep the fallback sane?</li>
+<li>How do I integrate it on my platform?</li>
+<li>How do I measure and debug it?</li>
+</ol>
+<p>Deepest coverage is given to hardware acceleration, quantization, on-device generative AI, and profiling/debugging, since those are where most production time goes.</p>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Note</span>Reliability of this snapshot
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>A few details in the official docs disagree with each other (for example, the Android artifact version appears as 2.1.0, 2.2.0 and 2.3.0 on different pages, and iOS support differs by path). Section 13 lists every discrepancy I found. Treat the docs for your exact release as the tiebreaker.</p>
+</div>
+</div>
+</section>
+<section id="what-litert-is" class="level2">
+<h2 class="anchored" data-anchor-id="what-litert-is" id="what-litert-is">What LiteRT is</h2>
+<p>LiteRT is Google’s on-device inference framework for classical ML and generative AI on edge devices. It is the new name for <strong>TensorFlow Lite</strong>, and it keeps the <code>.tflite</code> FlatBuffer model format. Google states that existing TensorFlow Lite packages will keep working, but new features and performance work land only in LiteRT.</p>
+<p>Three things to keep straight, because the naming is confusing:</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Name</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>LiteRT (runtime)</strong></td>
+<td>The core inference engine. Runs <code>.tflite</code> models on CPU, GPU and NPU.</td>
+</tr>
+<tr class="even">
+<td><strong>LiteRT-LM</strong></td>
+<td>An orchestration layer on top of LiteRT for LLMs: conversation state, KV cache, streaming, multimodal input, tool calling. Uses the <code>.litertlm</code> format.</td>
+</tr>
+<tr class="odd">
+<td><strong>LiteRT Torch</strong></td>
+<td>The PyTorch-to-LiteRT converter, plus a Generative API for authoring mobile-friendly transformers. (Formerly known as <code>ai-edge-torch</code>.)</td>
+</tr>
+<tr class="even">
+<td><strong>LiteRT Quantizer</strong></td>
+<td>Post-training quantization toolkit. (Formerly known as AI Edge Quantizer.)</td>
+</tr>
+</tbody>
+</table>
+<p>If you want a plug-and-play task API (object detection, text classification, ready-made LLM inference) rather than control over the model and runtime, the docs point you to MediaPipe Tasks instead. LiteRT is for people who need a specific model or specialised implementation.</p>
+<section id="two-api-generations" class="level3">
+<h3 class="anchored" data-anchor-id="two-api-generations" id="two-api-generations">Two API generations</h3>
+<p>LiteRT ships two APIs side by side:</p>
+<ul>
+<li><strong>v1: the <code>Interpreter</code> API.</strong> Classic TensorFlow Lite. Migration from TFLite is essentially a package rename.</li>
+<li><strong>v2: the <code>CompiledModel</code> API.</strong> Introduced in LiteRT 2.x. This is the recommended API for new work, and it is where the new GPU (ML Drift), NPU, zero-copy I/O and async execution features live.</li>
+</ul>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Tip</span>Rule of thumb
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>If you are starting a new project, start on <code>CompiledModel</code>. If you have a working TFLite app and no need for NPU or zero-copy, the package swap gets you onto LiteRT with no code changes, and you can adopt <code>CompiledModel</code> later.</p>
+</div>
+</div>
+</section>
+</section>
+<section id="the-end-to-end-workflow" class="level2">
+<h2 class="anchored" data-anchor-id="the-end-to-end-workflow" id="the-end-to-end-workflow">The end-to-end workflow</h2>
+<div class="cell" data-eval="true" data-layout-align="center">
+<div class="cell-output-display">
+<div>
+<p></p><figure class="figure"><p></p>
+<div>
+
+<pre class="mermaid mermaid-js">flowchart LR
+    A[Source model&lt;br/&gt;PyTorch / JAX / ONNX / TF] --&gt; B[Convert&lt;br/&gt;.tflite or .litertlm]
+    B --&gt; C[Quantize&lt;br/&gt;LiteRT Quantizer]
+    C --&gt; D{Accelerator?}
+    D --&gt;|CPU| E[XNNPACK]
+    D --&gt;|GPU| F[ML Drift]
+    D --&gt;|NPU| G[AOT or JIT compile]
+    E --&gt; H[Integrate in app]
+    F --&gt; H
+    G --&gt; H
+    H --&gt; I[Benchmark and profile]
+    I --&gt;|iterate| C
+</pre>
+</div>
+<p></p></figure><p></p>
+</div>
+</div>
+</div>
+<p>The official docs frame it as <strong>Convert → Quantize → Deploy and accelerate</strong>. In practice the loop at the end (benchmark, then go back and change quantization or accelerator) is where the real work happens.</p>
+</section>
+<section id="choosing-your-starting-point" class="level2">
+<h2 class="anchored" data-anchor-id="choosing-your-starting-point" id="choosing-your-starting-point">Choosing your starting point</h2>
+<p>You have three options for getting a model:</p>
+<ol type="1">
+<li><strong>Use a pre-trained <code>.tflite</code> model.</strong> Classical ML models (segmentation, detection, classification) are available on Kaggle and Hugging Face and need no conversion.</li>
+<li><strong>Use a pre-converted GenAI model.</strong> The LiteRT Community on Hugging Face hosts ready-to-run models in <code>.litertlm</code> format (Gemma family, Qwen, Llama, Phi-4 and others, depending on release).</li>
+<li><strong>Convert your own model</strong> from PyTorch, JAX or TensorFlow (and, with caveats, ONNX).</li>
+</ol>
+<p>Always do (1) or (2) first if a suitable model exists. A pre-converted model removes conversion bugs from your debugging surface.</p>
+</section>
+<section id="model-conversion" class="level2">
+<h2 class="anchored" data-anchor-id="model-conversion" id="model-conversion">Model conversion</h2>
+<section id="pytorch-first-class-path" class="level3">
+<h3 class="anchored" data-anchor-id="pytorch-first-class-path" id="pytorch-first-class-path">PyTorch (first-class path)</h3>
+<p><code>litert-torch</code> converts PyTorch models to <code>.tflite</code>. It builds on <code>torch.export()</code> and aims for good coverage of Core ATen operators.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3.11</span> <span class="at">-m</span> venv litert-torch-venv</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="bu">source</span> litert-torch-venv/bin/activate</span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="ex">pip</span> install litert-torch torchvision ai-edge-litert</span></code></pre></div></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> torch, torchvision, litert_torch</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>model <span class="op">=</span> torchvision.models.resnet18(</span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>    torchvision.models.ResNet18_Weights.IMAGENET1K_V1</span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>).<span class="bu">eval</span>()                                   <span class="co"># eval mode before conversion</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>sample_inputs <span class="op">=</span> (torch.randn(<span class="dv">1</span>, <span class="dv">3</span>, <span class="dv">224</span>, <span class="dv">224</span>),)</span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>edge_model <span class="op">=</span> litert_torch.convert(model, sample_inputs)</span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>edge_output <span class="op">=</span> edge_model(<span class="op">*</span>sample_inputs)   <span class="co"># run it in Python to sanity check</span></span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a>edge_model.export(<span class="st">"resnet18.tflite"</span>)</span></code></pre></div></div>
+<p>Things worth doing every time:</p>
+<ul>
+<li><strong>Call <code>.eval()</code></strong> before conversion. Training-mode batch norm and dropout will bake in the wrong behaviour.</li>
+<li><strong>Validate numerics</strong> against the original PyTorch output with <code>numpy.allclose</code> before you quantize. If FP32 conversion is already off, quantization will only make it harder to diagnose.</li>
+<li><strong>Visualise the graph</strong> with Model Explorer (<code>pip install ai-edge-model-explorer</code>, then <code>model_explorer.visualize("resnet18.tflite")</code>) to spot unexpected ops, which are the usual cause of poor delegation to GPU/NPU.</li>
+<li><strong>Use a nightly build</strong> (<code>litert-torch-nightly</code>) if you hit an op coverage gap; the quickstart itself uses the nightly package.</li>
+</ul>
+</section>
+<section id="pytorch-genai-models" class="level3">
+<h3 class="anchored" data-anchor-id="pytorch-genai-models" id="pytorch-genai-models">PyTorch GenAI models</h3>
+<p>For transformers, there are two routes, both targeting <code>.litertlm</code> for use with LiteRT-LM:</p>
+<p><strong>Route A: Hugging Face export.</strong> An export extension takes a Hugging Face Transformers model and handles weight download, architecture translation and optimization. By default it applies the <code>dynamic_wi8_afp32</code> quantization recipe (per-channel INT8 weights, FP32 activations). You can override that with a named recipe or a custom JSON recipe via <code>--quantization_recipe</code>. It can also chain into NPU AOT compilation (for example with <code>--aot_backend</code> and <code>--aot_soc_model</code> flags), and has an option to externalize the embedder.</p>
+<p><strong>Route B: Torch Generative API.</strong> A library of mobile-friendly PyTorch building blocks (normalization layers, attention, and so on) for re-authoring a model yourself. Choose this when your architecture is custom or when Route A’s translation does not give you the performance you need. Its pitch is that models built from these blocks convert reliably and run well on the LiteRT runtime across CPU, GPU and NPU.</p>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Tip</span>Which route?
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>Start with Route A for any standard architecture. Drop to Route B when you need to change attention layout, KV-cache behaviour or other internals for a specific accelerator.</p>
+</div>
+</div>
+</section>
+<section id="jax" class="level3">
+<h3 class="anchored" data-anchor-id="jax" id="jax">JAX</h3>
+<p>There is no direct exporter. The documented path is <strong>two steps through TensorFlow</strong>:</p>
+<ol type="1">
+<li>JAX → TensorFlow SavedModel, using the Orbax Export library (<code>JaxModule</code>, <code>ExportManager</code>, <code>ServingConfig</code>). The older <code>jax2tf</code> route is also referenced, but it is an experimental JAX feature.</li>
+<li>SavedModel → <code>.tflite</code>, using the TensorFlow Lite converter (<code>tf.lite.TFLiteConverter.from_saved_model</code>).</li>
+</ol>
+<p>Requirements from the docs: JAX 0.4.20 or newer, <code>orbax-export</code>, and ideally a recent <code>tf-nightly</code>. Use <code>input_polymorphic_shape</code> on the <code>JaxModule</code> if you need a dynamic batch dimension.</p>
+<p>Because the TensorFlow converter is in the loop, you also inherit TensorFlow’s op support and its converter-level quantization options. For quantization, prefer converting to FP32 and then running LiteRT Quantizer (section 5), which the docs explicitly describe as the decoupled, framework-agnostic path.</p>
+</section>
+<section id="onnx-no-first-party-path" class="level3">
+<h3 class="anchored" data-anchor-id="onnx-no-first-party-path" id="onnx-no-first-party-path">ONNX (no first-party path)</h3>
+<p>This is the weakest link, and I want to be direct about it: <strong>the official LiteRT docs list PyTorch, TensorFlow and JAX as supported conversion sources. ONNX is not on that list.</strong></p>
+<p>What exists in practice:</p>
+<ul>
+<li><strong><code>onnx2tf</code></strong> (community tool by PINTO0309) converts ONNX to LiteRT/TFLite directly. Its current default backend writes FlatBuffers directly, skipping the TensorFlow conversion step, and keeps a legacy <code>tf_converter</code> backend for compatibility. Notably, its own PyPI page tells users to prefer LiteRT Torch where possible.</li>
+<li><strong><code>onnx-tf</code> → SavedModel → <code>TFLiteConverter</code></strong>: the older, two-hop path. Qualcomm’s documentation for its Dragonwing platform still describes this route.</li>
+</ul>
+<p>Practical advice:</p>
+<ol type="1">
+<li>If you still have the PyTorch source, <strong>convert from PyTorch with <code>litert-torch</code> instead of going through ONNX</strong>. You skip a lossy intermediate representation.</li>
+<li>If ONNX is all you have, try <code>onnx2tf</code> first and validate numerics op-by-op against ONNX Runtime output.</li>
+<li>Expect to debug unsupported or partially supported ops. Check the op coverage report that <code>onnx2tf</code> can emit.</li>
+</ol>
+<div class="callout callout-style-default callout-warning callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Warning</span>Risk
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>Third-party conversion paths move independently of LiteRT. Pin versions and keep a numerical regression test in CI, or a converter upgrade can silently change your model’s behaviour.</p>
+</div>
+</div>
+</section>
+<section id="tensorflow-keras" class="level3">
+<h3 class="anchored" data-anchor-id="tensorflow-keras" id="tensorflow-keras">TensorFlow / Keras</h3>
+<p>The legacy <code>tf.lite.TFLiteConverter</code> flow still works and is what JAX and ONNX routes funnel through. The migration guidance is to export an unquantized FP32 model here and do quantization with LiteRT Quantizer as a separate step.</p>
+</section>
+</section>
+<section id="quantization-and-model-size" class="level2">
+<h2 class="anchored" data-anchor-id="quantization-and-model-size" id="quantization-and-model-size">Quantization and model size</h2>
+<p>LiteRT’s quantization tool is <strong>LiteRT Quantizer</strong> (previously AI Edge Quantizer), a framework-agnostic post-training quantization (PTQ) toolkit. It takes an unquantized <code>.tflite</code> or <code>.litertlm</code> plus a <em>recipe</em> and produces a hardware-optimised model. Install with <code>pip install ai-edge-quantizer</code> per the docs; the migration guide’s newer snippets import from <code>litert_quantizer</code>. Check which package name your release uses.</p>
+<section id="why-quantize" class="level3">
+<h3 class="anchored" data-anchor-id="why-quantize" id="why-quantize">Why quantize</h3>
+<ul>
+<li><strong>Smaller storage and download.</strong></li>
+<li><strong>Lower RAM use</strong>, which frees memory and improves stability.</li>
+<li><strong>Lower latency and power</strong>, because less computation is needed.</li>
+<li><strong>Accelerator compatibility.</strong> Some NPUs require integer models in a specific form.</li>
+</ul>
+<p>The cost is accuracy. The docs are candid that the loss depends on the model and is hard to predict, so you must measure.</p>
+</section>
+<section id="the-recipe-menu" class="level3">
+<h3 class="anchored" data-anchor-id="the-recipe-menu" id="the-recipe-menu">The recipe menu</h3>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Scheme</th>
+<th>Recipe name</th>
+<th>Calibration data?</th>
+<th>Weights</th>
+<th>Activations</th>
+<th>Typical trade-off</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Weight-only</td>
+<td><code>weight_only_wi8_afp32</code></td>
+<td>No</td>
+<td>int8</td>
+<td>float32</td>
+<td>Small size win, highest accuracy</td>
+</tr>
+<tr class="even">
+<td>Dynamic range</td>
+<td><code>dynamic_wi8_afp32</code></td>
+<td>No</td>
+<td>int8</td>
+<td>int (dynamic, at runtime)</td>
+<td>Small accuracy loss; good CPU/GPU default</td>
+</tr>
+<tr class="odd">
+<td>Static</td>
+<td><code>static_wi8_ai8</code>, <code>static_wi8_ai16</code></td>
+<td>Yes</td>
+<td>int8</td>
+<td>int8 or int16</td>
+<td>Smallest and fastest; most accuracy risk; what NPUs tend to want</td>
+</tr>
+<tr class="even">
+<td>Float16 weights</td>
+<td>float-casting config</td>
+<td>No</td>
+<td>fp16</td>
+<td>float32</td>
+<td>Halves size; may not improve latency, since CPUs dequantize to FP32</td>
+</tr>
+</tbody>
+</table>
+<p>The docs’ own recommendation: <strong>dynamic quantization for CPU/GPU deployment, static quantization for NPU deployment.</strong></p>
+</section>
+<section id="quick-start" class="level3">
+<h3 class="anchored" data-anchor-id="quick-start" id="quick-start">Quick start</h3>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> ai_edge_quantizer <span class="im">import</span> quantizer</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>qt <span class="op">=</span> quantizer.Quantizer(<span class="st">"model.tflite"</span>)</span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>qt.load_quantization_recipe(<span class="st">"dynamic_wi8_afp32"</span>)</span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>qt.quantize().export_model(<span class="st">"model_dynamic_int8.tflite"</span>)</span></code></pre></div></div>
+<p>CLI equivalent: <code>litert-quantizer --recipe=dynamic_wi8_afp32 --output_dir=...</code>.</p>
+</section>
+<section id="static-quantization-with-calibration" class="level3">
+<h3 class="anchored" data-anchor-id="static-quantization-with-calibration" id="static-quantization-with-calibration">Static quantization with calibration</h3>
+<p>Static quantization needs representative data to compute activation ranges. The shape of the calibration input is keyed by signature name and input tensor name:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> numpy <span class="im">as</span> np</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> ai_edge_quantizer <span class="im">import</span> quantizer, calibrator  <span class="co"># or litert_quantizer</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>qt <span class="op">=</span> quantizer.Quantizer(<span class="st">"model.tflite"</span>)</span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>qt.load_quantization_recipe(<span class="st">"static_wi8_ai8"</span>)</span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>calibration_data <span class="op">=</span> {</span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>    <span class="st">"serving_default"</span>: [</span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>        {<span class="st">"input_tensor_name"</span>: sample.astype(np.float32)}</span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> sample <span class="kw">in</span> calibration_samples</span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a>    ]</span>
+<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a>}</span>
+<span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a>calibration_result <span class="op">=</span> qt.calibrate(</span>
+<span id="cb4-14"><a href="#cb4-14" aria-hidden="true" tabindex="-1"></a>    calibration_data,</span>
+<span id="cb4-15"><a href="#cb4-15" aria-hidden="true" tabindex="-1"></a>    mode<span class="op">=</span>calibrator.CalibrationMode.CALIBRATION_PROFILER_BASED,</span>
+<span id="cb4-16"><a href="#cb4-16" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb4-17"><a href="#cb4-17" aria-hidden="true" tabindex="-1"></a>quantized <span class="op">=</span> qt.quantize(calibration_result<span class="op">=</span>calibration_result)</span></code></pre></div></div>
+<p>Two choices matter here:</p>
+<ul>
+<li><strong>Float fallback vs integer-only I/O.</strong> By default the model keeps float input/output tensors for easy app integration, quantizing inside. For integer-only hardware (some NPUs, microcontrollers) you must also quantize the input and output tensors. The migration guide shows how to adjust the recipe to switch this behaviour.</li>
+<li><strong>INT16 activations (<code>static_wi8_ai16</code>)</strong> are the first thing to try when INT8 activations cost too much accuracy.</li>
+</ul>
+</section>
+<section id="advanced-accuracy-techniques" class="level3">
+<h3 class="anchored" data-anchor-id="advanced-accuracy-techniques" id="advanced-accuracy-techniques">Advanced accuracy techniques</h3>
+<p>When plain PTQ loses too much, especially at low bit widths such as INT4:</p>
+<ul>
+<li><strong>Blockwise quantization</strong>: quantize weights in sub-channel blocks (sizes 32, 64, 128 or 256) to preserve dynamic range.</li>
+<li><strong>Advanced algorithms</strong>: GPTQ, OCTAV and Hadamard transforms, to reduce quantization error.</li>
+<li><strong>Selective quantization</strong>: leave accuracy-sensitive layers or subgraphs in floating point.</li>
+<li><strong>Mixed precision</strong>: combine bit widths, such as INT4 and INT8 weights.</li>
+</ul>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Tip</span>A sensible escalation order
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>FP16 weights → dynamic INT8 → static INT8 → static W8/A16 → selective or mixed precision → blockwise INT4 with GPTQ. Stop at the first step that meets your size and latency budget, and evaluate on your real task metric, not just output-tensor closeness.</p>
+</div>
+</div>
+</section>
+<section id="migrating-from-legacy-tflite-quantization" class="level3">
+<h3 class="anchored" data-anchor-id="migrating-from-legacy-tflite-quantization" id="migrating-from-legacy-tflite-quantization">Migrating from legacy TFLite quantization</h3>
+<p>In the old flow, quantization was fused into <code>TFLiteConverter</code> (<code>optimizations</code>, <code>representative_dataset</code>, <code>supported_types</code>). In the new flow, conversion and quantization are <strong>two decoupled steps</strong>: export FP32, then quantize. The docs include a cheat sheet mapping each legacy mode to a recipe; use it rather than guessing.</p>
+</section>
+</section>
+<section id="hardware-acceleration" class="level2">
+<h2 class="anchored" data-anchor-id="hardware-acceleration" id="hardware-acceleration">Hardware acceleration</h2>
+<p>This is the heart of LiteRT v2. You choose a target accelerator when creating the <code>CompiledModel</code>, and the runtime does the rest.</p>
+<section id="backend-support-matrix" class="level3">
+<h3 class="anchored" data-anchor-id="backend-support-matrix" id="backend-support-matrix">Backend support matrix</h3>
+<p>From the official overview:</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 14%">
+<col style="width: 14%">
+<col style="width: 14%">
+<col style="width: 14%">
+<col style="width: 14%">
+<col style="width: 14%">
+<col style="width: 14%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>Android</th>
+<th>iOS / macOS</th>
+<th>Web</th>
+<th>Linux</th>
+<th>Windows</th>
+<th>IoT</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>CPU</strong></td>
+<td>XNNPACK</td>
+<td>XNNPACK</td>
+<td>XNNPACK</td>
+<td>XNNPACK</td>
+<td>XNNPACK</td>
+<td>XNNPACK</td>
+</tr>
+<tr class="even">
+<td><strong>GPU</strong></td>
+<td>OpenGL, OpenCL</td>
+<td>Metal, WebGPU</td>
+<td>WebGPU</td>
+<td>WebGPU, OpenCL</td>
+<td>WebGPU, OpenCL</td>
+<td>WebGPU</td>
+</tr>
+<tr class="odd">
+<td><strong>NPU</strong></td>
+<td>MediaTek, Qualcomm</td>
+<td>none</td>
+<td>none</td>
+<td>Qualcomm</td>
+<td>none</td>
+<td>Qualcomm</td>
+</tr>
+</tbody>
+</table>
+<p>Newer docs also describe Google Tensor, Samsung and Intel (OpenVINO) NPU support, so treat this table as a minimum and check the current NPU page for your target.</p>
+</section>
+<section id="the-compiledmodel-api" class="level3">
+<h3 class="anchored" data-anchor-id="the-compiledmodel-api" id="the-compiledmodel-api">The <code>CompiledModel</code> API</h3>
+<p>The core objects, in C++ naming:</p>
+<ul>
+<li><code>Environment</code>: global runtime context.</li>
+<li><code>Model</code>: hardware-agnostic model representation.</li>
+<li><code>CompiledModel</code>: an executable optimised for a specific accelerator (CPU, GPU or NPU).</li>
+<li><code>TensorBuffer</code>: an abstraction over tensor memory (CPU, GPU or NPU) that enables zero-copy I/O.</li>
+</ul>
+<p>Kotlin, targeting CPU:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode kotlin code-with-copy"><code class="sourceCode kotlin"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="kw">val</span> <span class="va">compiledModel</span> <span class="op">=</span> CompiledModel<span class="op">.</span>create<span class="op">(</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>    <span class="st">"/path/to/mymodel.tflite"</span><span class="op">,</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>    CompiledModel<span class="op">.</span>Options<span class="op">(</span>Accelerator<span class="op">.</span>CPU<span class="op">)</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a><span class="op">)</span></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a><span class="kw">val</span> <span class="va">inputBuffers</span> <span class="op">=</span> compiledModel<span class="op">.</span>createInputBuffers<span class="op">()</span>    <span class="co">// preallocate once</span></span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a><span class="kw">val</span> <span class="va">outputBuffers</span> <span class="op">=</span> compiledModel<span class="op">.</span>createOutputBuffers<span class="op">()</span></span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a>inputBuffers<span class="op">[</span><span class="dv">0</span><span class="op">].</span>writeFloat<span class="op">(</span>input0<span class="op">)</span></span>
+<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a>compiledModel<span class="op">.</span>run<span class="op">(</span>inputBuffers<span class="op">,</span> outputBuffers<span class="op">)</span></span>
+<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a><span class="kw">val</span> <span class="va">output</span> <span class="op">=</span> outputBuffers<span class="op">[</span><span class="dv">0</span><span class="op">].</span>readFloat<span class="op">()</span></span></code></pre></div></div>
+<p>C++ targeting GPU:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>LITERT_ASSIGN_OR_RETURN<span class="op">(</span><span class="kw">auto</span> env<span class="op">,</span> Environment<span class="op">::</span>Create<span class="op">({}));</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>LITERT_ASSIGN_OR_RETURN<span class="op">(</span><span class="kw">auto</span> compiled_model<span class="op">,</span></span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>    CompiledModel<span class="op">::</span>Create<span class="op">(</span>env<span class="op">,</span> <span class="st">"mymodel.tflite"</span><span class="op">,</span> kLiteRtHwAcceleratorGpu<span class="op">));</span></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>LITERT_ASSIGN_OR_RETURN<span class="op">(</span><span class="kw">auto</span> input_buffers<span class="op">,</span>  compiled_model<span class="op">.</span>CreateInputBuffers<span class="op">());</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>LITERT_ASSIGN_OR_RETURN<span class="op">(</span><span class="kw">auto</span> output_buffers<span class="op">,</span> compiled_model<span class="op">.</span>CreateOutputBuffers<span class="op">());</span></span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a><span class="co">// fill inputs ...</span></span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>compiled_model<span class="op">.</span>Run<span class="op">(</span>input_buffers<span class="op">,</span> output_buffers<span class="op">);</span></span></code></pre></div></div>
+<p>Python uses <code>CompiledModel.from_file(...)</code> with a <code>HardwareAccelerator</code> flag, then <code>create_input_buffers</code>, <code>create_output_buffers</code> and <code>run_by_index</code>.</p>
+<p>Key habits:</p>
+<ul>
+<li><strong>Preallocate and reuse I/O buffers</strong> across inferences.</li>
+<li><strong>Select accelerators by combining flags</strong>, such as <code>NPU | GPU | CPU</code>. LiteRT uses a secondary option automatically when a preferred one is unavailable.</li>
+<li><strong>Use signatures</strong> (<code>serving_default</code> and any others) to address multi-entry-point models.</li>
+</ul>
+</section>
+<section id="gpu-acceleration-ml-drift" class="level3">
+<h3 class="anchored" data-anchor-id="gpu-acceleration-ml-drift" id="gpu-acceleration-ml-drift">GPU acceleration (ML Drift)</h3>
+<p>LiteRT’s GPU path is powered by ML Drift, the successor to the old TFLite GPU delegate. It targets both classical models and GenAI. Google reports faster results than the previous TFLite GPU delegate, particularly on CNN and transformer models, and better support for larger models.</p>
+<p>Per-platform GPU backends in the LiteRT GPU docs: Android uses OpenCL and OpenGL; Linux uses WebGPU over Vulkan; macOS uses Metal; Windows uses WebGPU over Direct3D.</p>
+<p><strong>Packaging.</strong> On Kotlin/Android the GPU accelerator is available via the optional <code>litert-gpu</code> artifact. For C++ you must add GPU prebuilts to your build; the docs show a Bazel rule for this, and note that the accelerator itself is not open-sourced yet, only prebuilts.</p>
+<section id="zero-copy-io" class="level4">
+<h4 class="anchored" data-anchor-id="zero-copy-io">Zero-copy I/O</h4>
+<p>If your input already lives in GPU memory (a camera frame as an OpenGL buffer, say), you can wrap it in a <code>TensorBuffer</code> and hand it to LiteRT with no CPU copy:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>LITERT_ASSIGN_OR_RETURN<span class="op">(</span><span class="kw">auto</span> <span class="dt">tensor_type</span><span class="op">,</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>    model<span class="op">.</span>GetInputTensorType<span class="op">(</span><span class="st">"input_tensor_name"</span><span class="op">));</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>LITERT_ASSIGN_OR_RETURN<span class="op">(</span><span class="kw">auto</span> gl_input<span class="op">,</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>    TensorBuffer<span class="op">::</span>CreateFromGlBuffer<span class="op">(</span>env<span class="op">,</span> <span class="dt">tensor_type</span><span class="op">,</span> opengl_buffer<span class="op">));</span></span></code></pre></div></div>
+<p>Outputs that are GPU-backed can be fetched as OpenCL buffers or re-wrapped as OpenGL. The <code>TensorBuffer</code> API also supports copy-free conversion between hardware memory types where the system allows. On Android, <code>AHardwareBuffer</code> is the documented route for camera frames.</p>
+</section>
+<section id="asynchronous-execution" class="level4">
+<h4 class="anchored" data-anchor-id="asynchronous-execution">Asynchronous execution</h4>
+<p><code>RunAsync()</code> lets you schedule GPU inference and carry on using the CPU or NPU. Synchronisation uses OS-level primitives (sync fences on Android/Linux) through a LiteRT <code>Event</code>, so one accelerator can start when another finishes <strong>without involving the CPU</strong>. Google reports up to 2x lower latency in its GPU async demo, plus lower power use and a more deterministic pipeline.</p>
+<div class="callout callout-style-default callout-warning callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Warning</span>Risk
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>Zero-copy and async are powerful but easy to get subtly wrong: you must synchronise buffer reads and writes with events, and you take on GL/CL context management. Get the plain <code>Run()</code> path working and benchmarked first.</p>
+</div>
+</div>
+</section>
+</section>
+<section id="npu-acceleration" class="level3">
+<h3 class="anchored" data-anchor-id="npu-acceleration" id="npu-acceleration">NPU acceleration</h3>
+<p>NPUs offer the biggest speed and power gains, and the biggest operational complexity, because every vendor has its own compiler, runtime and driver. LiteRT’s pitch is a <strong>unified workflow</strong> that hides that.</p>
+<p><strong>Vendors supported</strong> (per the NPU docs): Google Tensor, Qualcomm AI Engine Direct, MediaTek NeuroPilot, Intel OpenVINO, with Samsung runtime libraries also referenced in the packaging layout. Qualcomm and MediaTek launched with vendor-specific accelerators and published figures such as up to 100x over CPU and 10x over GPU (Qualcomm, selected workloads) and up to 12x over CPU and 10x over GPU for Gemma models on MediaTek Dimensity 9500 (vendor-reported). Treat these as best-case marketing numbers for specific models and devices, not as your expected result.</p>
+<section id="aot-vs-on-device-jit-compilation" class="level4">
+<h4 class="anchored" data-anchor-id="aot-vs-on-device-jit-compilation">AOT vs on-device (JIT) compilation</h4>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>AOT (ahead of time)</th>
+<th>On-device (JIT)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>When it compiles</td>
+<td>On your build machine</td>
+<td>At first load on the device</td>
+</tr>
+<tr class="even">
+<td>First-run latency</td>
+<td>Low</td>
+<td>Higher, varies by model</td>
+</tr>
+<tr class="odd">
+<td>Device coverage</td>
+<td>Only SoCs you compiled for</td>
+<td>Any supported SoC</td>
+</tr>
+<tr class="even">
+<td>Needs</td>
+<td>LiteRT Python package with vendor compiler plugins; list of target SoCs</td>
+<td>NPU runtime libraries on device</td>
+</tr>
+</tbody>
+</table>
+<p>AOT can target <strong>multiple vendors and SoC versions in one compile</strong>. A simplified Python flow:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> ai_edge_litert.aot <span class="im">import</span> aot_compile</span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> ai_edge_litert.aot.vendors.qualcomm <span class="im">import</span> target <span class="im">as</span> qnn_target</span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>aot_compile.aot_compile(</span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>    <span class="st">"model.tflite"</span>,</span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>    output_dir<span class="op">=</span><span class="st">"out"</span>,</span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>    target<span class="op">=</span>qnn_target.Target(soc_model<span class="op">=</span>...),   <span class="co"># omit target= to compile for all</span></span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>    keep_going<span class="op">=</span><span class="va">True</span>,</span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div></div>
+<p>On the app side you load the model and ask for <code>Accelerator.NPU</code>; list GPU and CPU as secondary options for devices without a supported NPU.</p>
+</section>
+<section id="android-packaging-for-npu" class="level4">
+<h4 class="anchored" data-anchor-id="android-packaging-for-npu">Android packaging for NPU</h4>
+<ul>
+<li><strong>minSdk 31 or higher</strong> is required for NPU support.</li>
+<li><strong>arm64-v8a only.</strong></li>
+<li>Qualcomm runtime libraries need <code>useLegacyPackaging = true</code>.</li>
+<li>Since release 2.3.0, NPU libraries are published as Maven packages (for example <code>com.google.ai.edge.litert:litert-npu-runtime-google-tensor</code>).</li>
+<li>Vendor runtime libraries are delivered as <strong>Play Feature Delivery dynamic feature modules</strong>, one per SoC family (<code>qualcomm_runtime_v69</code> through <code>v81</code>, <code>mediatek_runtime</code>, <code>google_tensor_runtime</code>, and so on), with a device-targeting configuration so each device downloads only what it needs.</li>
+<li>Use a compatibility check such as <code>NpuCompatibilityChecker.Qualcomm.isDeviceSupported()</code> (and the MediaTek equivalent) to decide which model variant to serve.</li>
+</ul>
+</section>
+<section id="verify-the-npu-actually-ran" class="level4">
+<h4 class="anchored" data-anchor-id="verify-the-npu-actually-ran">Verify the NPU actually ran</h4>
+<p>This is the most common NPU mistake. From the Intel NPU docs, which apply the same logic more broadly: <code>is_fully_accelerated()</code> returning true is <strong>not sufficient</strong>. If the vendor dispatch library never loaded, the ops may have run on XNNPACK CPU and still report fully accelerated. Confirm via logs that the compiler plugin and the dispatch library loaded, and that the plugin partitioned the expected number of ops.</p>
+<p>For benchmarking, <code>--require_full_delegation</code> fails the run if the model is not fully offloaded, which is a useful CI guard.</p>
+</section>
+</section>
+<section id="choosing-an-accelerator" class="level3">
+<h3 class="anchored" data-anchor-id="choosing-an-accelerator" id="choosing-an-accelerator">Choosing an accelerator</h3>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Situation</th>
+<th>Start with</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Broad device compatibility, modest model</td>
+<td>CPU (XNNPACK) with dynamic INT8</td>
+</tr>
+<tr class="even">
+<td>Vision/CNN/transformer on mid-range phones</td>
+<td>GPU with dynamic INT8 or FP16</td>
+</tr>
+<tr class="odd">
+<td>Always-on, battery-sensitive, known flagship SoCs</td>
+<td>NPU with static INT8/INT16 activations, AOT-compiled</td>
+</tr>
+<tr class="even">
+<td>Camera pipeline already on GPU</td>
+<td>GPU with zero-copy <code>TensorBuffer</code></td>
+</tr>
+<tr class="odd">
+<td>Heterogeneous pipeline</td>
+<td>GPU or NPU with <code>RunAsync()</code> alongside CPU work</td>
+</tr>
+</tbody>
+</table>
+<p>Always ship a fallback chain (for example <code>NPU | GPU | CPU</code>) and test the fallback path on devices without the preferred accelerator. A model that is brilliant on one SoC and broken on the rest is a support problem, not a feature.</p>
+</section>
+</section>
+<section id="on-device-generative-ai-with-litert-lm" class="level2">
+<h2 class="anchored" data-anchor-id="on-device-generative-ai-with-litert-lm" id="on-device-generative-ai-with-litert-lm">On-device generative AI with LiteRT-LM</h2>
+<p>LiteRT-LM is the production orchestration layer for running LLMs on LiteRT. It owns the parts that raw inference does not: the generation loop, conversation state, KV cache management, streaming output, constrained decoding and tool calling.</p>
+<section id="capabilities" class="level3">
+<h3 class="anchored" data-anchor-id="capabilities" id="capabilities">Capabilities</h3>
+<ul>
+<li><strong>Cross-platform</strong>: Android, iOS, Web, Desktop, and IoT (for example Raspberry Pi).</li>
+<li><strong>GPU and NPU acceleration.</strong></li>
+<li><strong>Multimodality</strong>: vision and audio input for models that support it.</li>
+<li><strong>Tool use</strong>: function calling for agentic workflows, with constrained decoding to improve accuracy.</li>
+<li><strong>Embeddings</strong>: multimodal embedding models (such as EmbeddingGemma 2) for on-device semantic search and RAG, including an OpenAI-compatible <code>/v1/embeddings</code> endpoint in the CLI server.</li>
+<li><strong>Broad model support</strong>: Gemma family, Llama, Phi-4, Qwen and others, with pre-converted weights on Hugging Face.</li>
+<li><strong>Recent performance work</strong>: Multi-Token Prediction for Gemma 4, which Google says gives over 2x faster decode on mobile GPUs without quality loss; dynamic on-demand KV cache growth on NPU; attention-mask pruning on GPU.</li>
+</ul>
+</section>
+<section id="language-bindings" class="level3">
+<h3 class="anchored" data-anchor-id="language-bindings" id="language-bindings">Language bindings</h3>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Language</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>CLI</td>
+<td>Fastest way to try a model; also <code>litert-lm describe</code> for model introspection and <code>litert-lm serve</code></td>
+</tr>
+<tr class="even">
+<td>Python</td>
+<td>Desktop, Android and Raspberry Pi prototyping (<code>pip install litert-lm-api</code>)</td>
+</tr>
+<tr class="odd">
+<td>Kotlin</td>
+<td>Android and JVM desktop (<code>litertlm-android</code> artifact)</td>
+</tr>
+<tr class="even">
+<td>Swift</td>
+<td>iOS via a versioned Swift package; macOS listed as coming soon</td>
+</tr>
+<tr class="odd">
+<td>JavaScript/TypeScript</td>
+<td>Browser, with WebGPU (<code>@litert-lm/core</code>)</td>
+</tr>
+<tr class="even">
+<td>C++</td>
+<td>Cross-platform core and embedded; prebuilt C API or build from source</td>
+</tr>
+<tr class="odd">
+<td>Flutter</td>
+<td>Community-maintained <code>flutter_gemma</code> package</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="the-.litertlm-file" class="level3">
+<h3 class="anchored" data-anchor-id="the-.litertlm-file" id="the-.litertlm-file">The <code>.litertlm</code> file</h3>
+<p><code>.litertlm</code> bundles the model with the metadata LiteRT-LM needs to run it. You produce it through the Hugging Face export route, the Torch Generative API, or the file-builder tool (which builds <code>.litertlm</code> from already-converted LiteRT models). Use <code>litert-lm describe</code> or the Model Info API to inspect capabilities and runtime requirements <em>before</em> loading, which saves you from loading a multi-gigabyte model just to learn it needs a backend you lack.</p>
+</section>
+<section id="npu-text-generation-in-c" class="level3">
+<h3 class="anchored" data-anchor-id="npu-text-generation-in-c" id="npu-text-generation-in-c">NPU text generation in C++</h3>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> model_assets <span class="op">=</span> ModelAssets<span class="op">::</span>Create<span class="op">(</span>model_path<span class="op">);</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="kw">auto</span> engine_settings <span class="op">=</span> EngineSettings<span class="op">::</span>CreateDefault<span class="op">(</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>    model_assets<span class="op">,</span> litert<span class="op">::</span>lm<span class="op">::</span>Backend<span class="op">::</span>NPU<span class="op">);</span>   <span class="co">// choose the backend here</span></span></code></pre></div></div>
+</section>
+<section id="making-genai-actually-fit-on-a-phone" class="level3">
+<h3 class="anchored" data-anchor-id="making-genai-actually-fit-on-a-phone" id="making-genai-actually-fit-on-a-phone">Making GenAI actually fit on a phone</h3>
+<p>Generative models stress every constraint at once. The levers, in rough order of impact:</p>
+<ol type="1">
+<li><strong>Quantize weights.</strong> The Hugging Face exporter defaults to per-channel INT8 weights with FP32 activations; go to INT4 (with blockwise quantization) when memory is the binding constraint.</li>
+<li><strong>Pick the right model size.</strong> The published numbers show the spread: a 0.5B Qwen2.5 model is about 521 MB, while Gemma-4-E2B is about 2.58 GB. On a phone, memory and thermal limits, not raw compute, usually decide what you can ship.</li>
+<li><strong>Watch the KV cache.</strong> It grows with context length. Use LiteRT-LM’s KV-cache management, and cap context to what your product needs.</li>
+<li><strong>Separate prefill from decode in your thinking.</strong> Published tables report them separately because they behave differently: prefill is compute-bound and benefits hugely from GPU, decode is memory-bandwidth-bound. In one published S26 Ultra example, GPU prefill is several times faster than CPU, while decode improves far less.</li>
+<li><strong>Use speculative or multi-token decoding</strong> where the model and release support it (MTP for Gemma 4).</li>
+<li><strong>Mind time-to-first-token</strong>, not just tokens per second. Users feel TTFT.</li>
+<li><strong>Constrain output</strong> with constrained decoding when you need structured results (tool calls, JSON).</li>
+</ol>
+<div class="callout callout-style-default callout-warning callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Warning</span>Risk
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>Published tokens/sec figures are device- and model-specific snapshots. Memory limits, thermal throttling and background load on real user devices will make your numbers worse. Benchmark on the <em>lowest</em> device tier you plan to support.</p>
+</div>
+</div>
+</section>
+</section>
+<section id="platform-integration" class="level2">
+<h2 class="anchored" data-anchor-id="platform-integration" id="platform-integration">Platform integration</h2>
+<section id="android" class="level3">
+<h3 class="anchored" data-anchor-id="android" id="android">Android</h3>
+<ul>
+<li>Kotlin and C++ (NDK) are the supported APIs.</li>
+<li>Dependencies: <code>com.google.ai.edge.litert:litert</code> (plus <code>litert-gpu</code> for GPU). LiteRT-LM uses <code>com.google.ai.edge.litertlm:litertlm-android</code>.</li>
+<li>Minimum API level is 24 for the base runtime; NPU needs 31.</li>
+<li>You can use the Play Services runtime (<code>play-services-tflite</code>) instead of bundling the runtime, if you want Google Play to manage it. That path continues to use the existing Play Services dependency.</li>
+<li>For NPU, plan your Play Feature Delivery and device-targeting config early; it is the part that takes longest to get right.</li>
+</ul>
+</section>
+<section id="ios-and-macos" class="level3">
+<h3 class="anchored" data-anchor-id="ios-and-macos" id="ios-and-macos">iOS and macOS</h3>
+<p>This is where the docs are least settled, so be careful.</p>
+<ul>
+<li><strong>LiteRT-LM</strong> ships a versioned Swift package (iOS 15+, macOS 12+, Xcode 15+) and is described as the production-ready option on Apple platforms today.</li>
+<li>The <strong>LiteRT runtime for perception models on iOS</strong> is described as pre-release: the <code>LiteRTSwift</code> CocoaPod publishes nightly builds only, and Swift Package Manager support is in progress. For perception models today, the docs suggest tracking the C++ SDK or building from source.</li>
+<li>Separately, the migration guide says the <strong>older TensorFlow Lite Swift/Objective-C SDKs continue to exist in the TFLite packages</strong>, and apps using them should not migrate to LiteRT yet.</li>
+<li>GPU on Apple platforms is Metal. One page also mentions Core ML as a path and the Neural Engine as an accelerator; the backend table, however, shows no NPU on iOS. Verify against current docs before relying on Neural Engine acceleration.</li>
+</ul>
+</section>
+<section id="web-litert.js" class="level3">
+<h3 class="anchored" data-anchor-id="web-litert.js" id="web-litert.js">Web (LiteRT.js)</h3>
+<ul>
+<li><code>npm install @litertjs/core</code> for vision and audio models; <code>@litert-lm/core</code> for LLM token streaming.</li>
+<li>Accelerators: WebGPU (needs a secure context, HTTPS), WebAssembly for CPU, and WebNN listed for NPU.</li>
+<li>Browser requirements cited: Chrome/Edge 113+, Safari 17.4+.</li>
+<li>Initialise the WASM runtime with <code>loadLiteRt(...)</code>, then <code>loadAndCompile(...)</code> the model, requesting WebGPU with CPU as the fallback.</li>
+</ul>
+</section>
+<section id="linux-windows-embedded-and-iot" class="level3">
+<h3 class="anchored" data-anchor-id="linux-windows-embedded-and-iot" id="linux-windows-embedded-and-iot">Linux, Windows, embedded and IoT</h3>
+<ul>
+<li>C++ (and Python on Linux/Windows) are the supported APIs. IoT is C++.</li>
+<li>C++ SDK requirements cited: CMake 3.19+, a C++17 compiler (GCC 10+, Clang 12+, MSVC 2019+), Ninja.</li>
+<li>Python: <code>pip install ai-edge-litert</code> (Python 3.9+). Note that this replaces the old <code>tflite-runtime</code> package.</li>
+<li>Qualcomm NPU is listed for Linux and IoT; Intel NPU (Core Ultra, via OpenVINO) for Linux and Windows. Intel NPU needs a matching driver, and the docs call out that older drivers fail with a Level Zero unsupported-feature error.</li>
+<li>On Raspberry Pi and similar boards, LiteRT-LM’s Python and CLI are the quickest route to an LLM running.</li>
+</ul>
+</section>
+<section id="migration-from-tensorflow-lite" class="level3">
+<h3 class="anchored" data-anchor-id="migration-from-tensorflow-lite" id="migration-from-tensorflow-lite">Migration from TensorFlow Lite</h3>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Task</th>
+<th>TFLite <code>Interpreter</code></th>
+<th>LiteRT v2 <code>CompiledModel</code></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Load model</td>
+<td><code>FlatBufferModel::BuildFromFile</code></td>
+<td><code>Model::CreateFromFile</code> / <code>CreateFromBuffer</code></td>
+</tr>
+<tr class="even">
+<td>Select hardware</td>
+<td><code>Interpreter::ModifyGraphWithDelegate</code></td>
+<td>accelerator option to <code>CompiledModel::Create</code></td>
+</tr>
+<tr class="odd">
+<td>Allocate I/O</td>
+<td><code>Interpreter::AllocateTensors</code></td>
+<td><code>CreateInputBuffers</code> / <code>CreateOutputBuffers</code></td>
+</tr>
+<tr class="even">
+<td>Fill inputs</td>
+<td><code>memcpy</code> into <code>typed_input_tensor</code></td>
+<td><code>TensorBuffer::Write</code> or wrap hardware buffer</td>
+</tr>
+<tr class="odd">
+<td>Run</td>
+<td><code>Interpreter::Invoke</code></td>
+<td><code>CompiledModel::Run</code> or <code>RunAsync</code></td>
+</tr>
+<tr class="even">
+<td>Read outputs</td>
+<td><code>typed_output_tensor</code></td>
+<td>read from output <code>TensorBuffer</code></td>
+</tr>
+</tbody>
+</table>
+<p>Migration notes:</p>
+<ul>
+<li>Android: replace <code>org.tensorflow:tensorflow-lite*</code> with <code>com.google.ai.edge.litert*</code>. Do <strong>not</strong> mix old and new artifacts; they carry the same <code>org.tensorflow.lite</code> classes and the build fails with duplicates.</li>
+<li>Python: replace <code>tflite-runtime</code> with <code>ai-edge-litert</code>.</li>
+<li>The Task Library and Model Maker are not migrated.</li>
+<li>Any use of the NNAPI delegate, GPU delegate classes or <code>CompatibilityList</code> needs to be replaced by the accelerator option on <code>CompiledModel</code>.</li>
+</ul>
+</section>
+</section>
+<section id="profiling-benchmarking-and-debugging" class="level2">
+<h2 class="anchored" data-anchor-id="profiling-benchmarking-and-debugging" id="profiling-benchmarking-and-debugging">Profiling, benchmarking and debugging</h2>
+<section id="benchmark-before-you-optimise" class="level3">
+<h3 class="anchored" data-anchor-id="benchmark-before-you-optimise" id="benchmark-before-you-optimise">Benchmark before you optimise</h3>
+<p>The <code>CompiledModel</code> benchmark tool is a C++ binary, <code>benchmark_model</code>, runnable on Android, Linux, macOS, Windows and embedded devices. It reports initialization time, warm-up and steady-state inference time, and memory use at init and overall.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="ex">bazel</span> build <span class="at">-c</span> opt <span class="at">--config</span><span class="op">=</span>android_arm64 //litert/tools:benchmark_model</span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="ex">adb</span> push benchmark_model /data/local/tmp</span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a><span class="ex">adb</span> shell /data/local/tmp/benchmark_model <span class="dt">\</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>    <span class="at">--graph</span><span class="op">=</span>/data/local/tmp/model.tflite <span class="at">--num_threads</span><span class="op">=</span>4 <span class="at">--use_gpu</span><span class="op">=</span>true</span></code></pre></div></div>
+<p>Useful flags: <code>--use_gpu=true</code>, <code>--use_profiler=true</code> (per-operator timings), and on the Python CLI <code>litert-benchmark</code> with <code>--use_npu</code>, <code>--require_full_delegation</code>, <code>--num_runs</code>, <code>--warmup_runs</code> and <code>--result_json</code>.</p>
+<p>Prebuilt nightly binaries are available, which saves you the Bazel build.</p>
+</section>
+<section id="per-operator-profiling" class="level3">
+<h3 class="anchored" data-anchor-id="per-operator-profiling" id="per-operator-profiling">Per-operator profiling</h3>
+<p>Pass <code>--use_profiler=true</code> to see time per operator. This tells you whether a few ops dominate, and whether unsupported ops are forcing CPU fallback fragments that fragment your GPU/NPU graph. Fragmentation is a frequent cause of “NPU is no faster than CPU”.</p>
+</section>
+<section id="system-tracing-in-your-app" class="level3">
+<h3 class="anchored" data-anchor-id="system-tracing-in-your-app" id="system-tracing-in-your-app">System tracing in your app</h3>
+<p>For the legacy Interpreter, LiteRT can emit trace events into Android’s tracing: set the <code>debug.tflite.trace</code> system property to <code>1</code> (<code>adb shell setprop debug.tflite.trace 1</code>), then capture with the Android Studio CPU Profiler (“Trace System Calls”) or Perfetto. On iOS, set the same variable in the Xcode scheme and use Instruments’ Logging template. Events include operator invocation, delegate graph modification and tensor allocation. Note that this documentation is written for the Interpreter API; check whether the same hooks apply to your <code>CompiledModel</code> release.</p>
+<p>Often the bottleneck is not the model but the code around it: image conversion, resizing, memory copies, thread hand-offs. Use platform profilers (Android Studio Profiler, Xcode Instruments) on the whole pipeline.</p>
+</section>
+<section id="a-debugging-checklist" class="level3">
+<h3 class="anchored" data-anchor-id="a-debugging-checklist" id="a-debugging-checklist">A debugging checklist</h3>
+<ol type="1">
+<li><strong>Validate FP32 numerics</strong> against the source framework before any quantization.</li>
+<li><strong>Visualise the graph</strong> in Model Explorer; look for ops you did not expect.</li>
+<li><strong>Benchmark FP32 on CPU first</strong> as your baseline, then add one change at a time: quantization, then GPU, then NPU.</li>
+<li><strong>Check delegation.</strong> Is the model fully accelerated? On NPU, confirm from logs that the compiler plugin and dispatch library loaded (section 6.4).</li>
+<li><strong>Per-op profile</strong> to find dominant or fallback ops.</li>
+<li><strong>Compare accuracy on your task metric</strong>, not only tensor distance, after each quantization change.</li>
+<li><strong>Test the fallback chain</strong> on devices without the preferred accelerator.</li>
+<li><strong>Measure end-to-end</strong>, including pre/post-processing and I/O, on real devices at realistic thermal state.</li>
+<li>For GenAI, <strong>inspect the model</strong> with <code>litert-lm describe</code> before loading, and track prefill, decode, TTFT and peak memory separately.</li>
+</ol>
+</section>
+<section id="common-failure-modes" class="level3">
+<h3 class="anchored" data-anchor-id="common-failure-modes" id="common-failure-modes">Common failure modes</h3>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Symptom</th>
+<th>Likely cause</th>
+<th>First thing to try</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>NPU no faster than CPU</td>
+<td>Fragmented graph; ops falling back to CPU</td>
+<td>Per-op profile; replace unsupported ops; check partition count</td>
+</tr>
+<tr class="even">
+<td>“Fully accelerated” but slow</td>
+<td>Dispatch library never loaded; running on XNNPACK</td>
+<td>Check logs for plugin/dispatch loading</td>
+</tr>
+<tr class="odd">
+<td>Accuracy collapses after INT8</td>
+<td>Poor calibration data or sensitive layers</td>
+<td>Better calibration set; W8/A16; selective quantization</td>
+</tr>
+<tr class="even">
+<td>Great on one phone, broken on another</td>
+<td>Different SoC; missing runtime library</td>
+<td>Test fallback chain; check device targeting and compatibility checker</td>
+</tr>
+<tr class="odd">
+<td>Build fails with duplicate classes</td>
+<td>Mixed TFLite and LiteRT artifacts</td>
+<td>Remove the old <code>org.tensorflow</code> artifacts</td>
+</tr>
+<tr class="even">
+<td>Slow first run on NPU</td>
+<td>On-device (JIT) compilation</td>
+<td>Switch to AOT for known SoCs</td>
+</tr>
+<tr class="odd">
+<td>High latency despite fast model</td>
+<td>Copies between CPU and GPU</td>
+<td>Zero-copy <code>TensorBuffer</code> and <code>RunAsync</code></td>
+</tr>
+<tr class="even">
+<td>LLM runs out of memory</td>
+<td>Weights plus KV cache exceed budget</td>
+<td>Smaller model, INT4, shorter context</td>
+</tr>
+</tbody>
+</table>
+</section>
+</section>
+<section id="best-practices-leveraging-litert-effectively" class="level2">
+<h2 class="anchored" data-anchor-id="best-practices-leveraging-litert-effectively" id="best-practices-leveraging-litert-effectively">Best practices: leveraging LiteRT effectively</h2>
+<p><strong>Model and conversion</strong></p>
+<ul>
+<li>Prefer a pre-converted model when one fits; otherwise convert from PyTorch with <code>litert-torch</code> rather than detouring through ONNX.</li>
+<li>Keep a numerical regression test (source framework vs <code>.tflite</code>) in CI, and pin converter versions.</li>
+<li>Export FP32, then quantize in a separate step.</li>
+</ul>
+<p><strong>Quantization</strong></p>
+<ul>
+<li>Dynamic INT8 for CPU/GPU, static for NPU; escalate in the order in section 5.5.</li>
+<li>Use a representative calibration set drawn from real production inputs, not random noise.</li>
+<li>Judge on task metrics.</li>
+</ul>
+<p><strong>Acceleration</strong></p>
+<ul>
+<li>Build on <code>CompiledModel</code>, preallocate and reuse buffers.</li>
+<li>Always declare a fallback chain and test it.</li>
+<li>Use AOT for NPU on a known SoC list; JIT for broad coverage.</li>
+<li>Add zero-copy and async only after the plain path is benchmarked.</li>
+<li>Use <code>--require_full_delegation</code> in CI for models you expect to be fully offloaded.</li>
+</ul>
+<p><strong>GenAI</strong></p>
+<ul>
+<li>Use LiteRT-LM rather than building a generation loop on raw LiteRT.</li>
+<li>Budget memory for weights <strong>and</strong> KV cache; benchmark on your lowest supported tier.</li>
+<li>Track TTFT, prefill and decode separately.</li>
+</ul>
+<p><strong>Release engineering</strong></p>
+<ul>
+<li>Ship NPU runtime libraries with Play Feature Delivery and device targeting so users download only what they need.</li>
+<li>Keep model files out of the base APK where size matters (AI packs or on-demand delivery).</li>
+<li>Version your models independently of your app binary so you can roll back a bad model.</li>
+</ul>
+<p><strong>Measurement</strong></p>
+<ul>
+<li>Benchmark on real devices, in realistic thermal state, with the full pipeline.</li>
+<li>Re-benchmark after every runtime upgrade; accelerator performance changes between releases.</li>
+</ul>
+</section>
+<section id="risks-and-honest-limitations" class="level2">
+<h2 class="anchored" data-anchor-id="risks-and-honest-limitations" id="risks-and-honest-limitations">Risks and honest limitations</h2>
+<ul>
+<li><strong>API churn.</strong> LiteRT is evolving quickly: two API generations, renamed tools (<code>ai-edge-torch</code> → <code>litert-torch</code>, AI Edge Quantizer → LiteRT Quantizer), and nightly-only components. Expect to adjust code between releases.</li>
+<li><strong>Vendor-reported speedups.</strong> The 10x/100x numbers come from the vendors and Google on selected models and devices. Your model will differ.</li>
+<li><strong>NPU fragmentation.</strong> NPU support spans many SoC generations and vendor SDK versions. AOT coverage is only as wide as the SoC list you compile for.</li>
+<li><strong>iOS perception-model story is incomplete</strong> as of the docs reviewed.</li>
+<li><strong>ONNX has no first-party path.</strong></li>
+<li><strong>GPU accelerator is closed-source prebuilts</strong> (not yet open-sourced per the docs), which limits debugging depth.</li>
+<li><strong>Accuracy loss from quantization is model-specific and hard to predict.</strong></li>
+</ul>
+</section>
+<section id="quick-reference" class="level2">
+<h2 class="anchored" data-anchor-id="quick-reference" id="quick-reference">Quick reference</h2>
+<p><strong>Install</strong></p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Platform</th>
+<th>Command / artifact</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Python runtime</td>
+<td><code>pip install ai-edge-litert</code></td>
+</tr>
+<tr class="even">
+<td>PyTorch converter</td>
+<td><code>pip install litert-torch</code></td>
+</tr>
+<tr class="odd">
+<td>Quantizer</td>
+<td><code>pip install ai-edge-quantizer</code> (check for <code>litert_quantizer</code>)</td>
+</tr>
+<tr class="even">
+<td>CLI tools</td>
+<td><code>pip install litert-cli-nightly</code></td>
+</tr>
+<tr class="odd">
+<td>LiteRT-LM Python</td>
+<td><code>pip install litert-lm-api</code></td>
+</tr>
+<tr class="even">
+<td>LiteRT-LM CLI</td>
+<td><code>pip install litert-lm</code></td>
+</tr>
+<tr class="odd">
+<td>Android runtime</td>
+<td><code>com.google.ai.edge.litert:litert</code> (+ <code>litert-gpu</code>)</td>
+</tr>
+<tr class="even">
+<td>Android LiteRT-LM</td>
+<td><code>com.google.ai.edge.litertlm:litertlm-android</code></td>
+</tr>
+<tr class="odd">
+<td>Web</td>
+<td><code>npm install @litertjs/core</code> / <code>@litert-lm/core</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>Recipes</strong></p>
+<p><code>weight_only_wi8_afp32</code> · <code>dynamic_wi8_afp32</code> · <code>static_wi8_ai8</code> · <code>static_wi8_ai16</code></p>
+<p><strong>Official starting points</strong></p>
+<ul>
+<li>LiteRT overview: developers.google.com/edge/litert</li>
+<li>LiteRT-LM: developers.google.com/edge/litert-lm</li>
+<li>Migration guide: developers.google.com/edge/litert/migration</li>
+<li>NPU guide: developers.google.com/edge/litert/next/npu</li>
+<li>GPU guide: developers.google.com/edge/litert/next/gpu</li>
+<li>Benchmarking: developers.google.com/edge/litert/next/benchmark</li>
+<li>Samples: github.com/google-ai-edge/LiteRT-Samples</li>
+<li>Models: the LiteRT Community on Hugging Face</li>
+</ul>
+</section>
+<section id="discrepancies-and-unverified-items" class="level2">
+<h2 class="anchored" data-anchor-id="discrepancies-and-unverified-items" id="discrepancies-and-unverified-items">Discrepancies and unverified items</h2>
+<p>I found these while researching. They are listed so you can check them rather than inherit my assumptions.</p>
+<ol type="1">
+<li><strong>Android artifact version</strong> appears as 2.1.0, 2.2.0 and 2.3.0 across different official pages. Use the latest release listed on Maven.</li>
+<li><strong>Package naming</strong>: the quantizer is documented both as <code>ai_edge_quantizer</code> and <code>litert_quantizer</code>; the PyTorch converter as <code>litert-torch</code> (older material says <code>ai-edge-torch</code>). Check what your installed release exposes.</li>
+<li><strong>iOS</strong>: one page lists Core ML and Neural Engine as options; the backend matrix lists no iOS NPU; another says the Swift runtime is nightly-only. Treat Apple acceleration beyond Metal GPU as unverified.</li>
+<li><strong>NPU vendor list</strong>: the older overview table lists MediaTek and Qualcomm only, while the NPU page lists Google Tensor, Qualcomm, MediaTek and Intel, and the packaging layout also names Samsung.</li>
+<li><strong>Profiling docs</strong> I found for tracing and the older benchmark app are written for the Interpreter API. The <code>CompiledModel</code> benchmark binary is documented separately.</li>
+<li><strong>Performance numbers</strong> (speedups, tokens per second) are vendor- or Google-reported snapshots, not independently verified.</li>
+<li><strong>ONNX route</strong>: sourced from a community tool and a vendor (Qualcomm) page, not from the LiteRT docs.</li>
+</ol>
+
+
+
+</section>
+</section>
+
+]]></content:encoded>
+    </item>
+    <item>
+      <title><![CDATA[The Comprehensive Engineering Guide to LiteRT]]></title>
+      <link>https://theja-vanka.github.io/blogs/posts/deployment/litert/litert-engineers/</link>
+      <guid isPermaLink="true">https://theja-vanka.github.io/blogs/posts/deployment/litert/litert-engineers/</guid>
+      <pubDate>Fri, 18 Dec 2026 00:00:00 GMT</pubDate>
+      <description><![CDATA[Architecture, Multi-Platform CompiledModel APIs, Quantization, NPU AOT Acceleration, and On-Device GenAI]]></description>
+      <category>research</category>
+      <category>intermediate</category>
+      <content:encoded><![CDATA[
+
+
+
+
+
+
+<section id="the-comprehensive-engineering-guide-to-litert" class="level1">
+
+<p><img src="https://theja-vanka.github.io/blogs/posts/deployment/litert/litert-engineers/litert.png" class="img-fluid" alt="The Comprehensive Engineering Guide to LiteRT"></p>
+<div class="callout callout-style-simple callout-note">
+<div class="callout-body d-flex">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-body-container">
+<p><strong>Target Audience:</strong> ML engineers, mobile/edge developers, and systems architects building production on-device AI across <strong>Android</strong>, <strong>C++/Embedded Linux</strong>, <strong>Python</strong>, and the <strong>Web</strong>.</p>
+</div>
+</div>
+</div>
+<section id="sec-intro" class="level2">
+<h2 class="anchored" data-anchor-id="sec-intro" id="sec-intro">Introduction &amp; Architectural Evolution</h2>
+<p><strong>LiteRT</strong> (Lite Runtime)—formerly known as <strong>TensorFlow Lite (TFLite)</strong>—is Google AI Edge’s high-performance, cross-platform inference runtime for on-device machine learning and generative AI. While it preserves backward compatibility with the <code>.tflite</code> FlatBuffer model format, LiteRT represents a fundamental architectural shift from its predecessor:</p>
+<ol type="1">
+<li><strong>Framework-Agnostic First-Class Citizen:</strong> LiteRT is decoupled from TensorFlow. PyTorch (via <code>litert-torch</code>, formerly <code>ai-edge-torch</code>), JAX, and TensorFlow/Keras all target LiteRT as a first-class deployment runtime.</li>
+<li><strong>Accelerator-First <code>CompiledModel</code> API:</strong> The legacy <code>Interpreter</code> API treated hardware acceleration as an afterthought bolted on via manual <code>Delegate</code> wiring. LiteRT introduces the <strong><code>CompiledModel</code> API</strong>, which treats CPU, GPU, and NPU compilation, graph partitioning, and buffer placement as primary concerns.</li>
+<li><strong>Zero-Copy Memory Model (<code>TensorBuffer</code>):</strong> Modern edge pipelines spend a surprising fraction of total frame latency copying tensors between CPU RAM, GPU textures, and NPU DMA buffers. LiteRT’s <code>TensorBuffer</code> abstraction enables direct zero-copy handoffs (e.g., Android <code>AHardwareBuffer</code>, OpenCL/Vulkan/GL buffers, and host-mapped memory).</li>
+<li><strong>Unified NPU Acceleration &amp; AOT Compilation:</strong> Rather than forcing teams to integrate fragmented vendor SDKs (Qualcomm QNN, MediaTek NeuroPilot, Google Tensor, Apple Core ML), LiteRT unifies NPU dispatch behind a consistent runtime interface and supports <strong>Ahead-of-Time (AOT)</strong> compilation to eliminate cold-start JIT compilation delays.</li>
+<li><strong>Native GenAI &amp; LLM Stack (<code>LiteRT-LM</code>):</strong> Beyond traditional perception models (vision, audio, tabular), LiteRT powers on-device Large Language Models (LLMs) and Vision-Language Models (VLMs)—including Google’s Gemma family and Gemini Nano—via <strong>LiteRT-LM</strong>.</li>
+</ol>
+<p>As illustrated in <a href="#fig-architecture" class="quarto-xref">Figure&nbsp;1</a>, LiteRT serves as the unified bridge between training frameworks and heterogeneous edge silicon.</p>
+<div class="cell" data-eval="true" data-layout-align="center">
+<div class="cell-output-display">
+<div id="fig-architecture" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-architecture-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<div>
+
+<pre class="mermaid mermaid-js" data-label="fig-architecture">flowchart TD
+    subgraph Frameworks["Authoring &amp; Training Frameworks"]
+        PT["PyTorch"]
+        JAX["JAX"]
+        TF["TensorFlow / Keras"]
+    end
+
+    subgraph Tooling["Conversion, Quantization &amp; AOT Tooling"]
+        LT["litert-torch (ai-edge-torch)"]
+        LQ["litert-quantizer (PTQ / Mixed Precision)"]
+        AOT["ai_edge_litert.aot (SoC AOT Compiler)"]
+        ME["Model Explorer / Netron"]
+    end
+
+    subgraph Artifacts["Deployment Artifacts"]
+        TFL[".tflite FlatBuffer (Standard / AOT)"]
+        LLM[".litertlm / .task Bundle (Graph + Tokenizer)"]
+    end
+
+    subgraph Runtime["LiteRT Runtime Layer"]
+        CM["CompiledModel API (Kotlin, C++, Python, JS)"]
+        LRTLM["LiteRT-LM (KV-Cache, Streaming, Tool Use)"]
+    end
+
+    subgraph Hardware["Execution Backends"]
+        CPU["CPU: XNNPACK / YNNPACK (ARM NEON, AVX)"]
+        GPU["GPU: ML Drift (OpenCL, Vulkan, Metal, WebGPU)"]
+        NPU["NPU: Qualcomm QNN, MediaTek NeuroPilot, Google Tensor, Core ML"]
+    end
+
+    PT --&gt; LT --&gt; TFL
+    PT --&gt; LT --&gt; LLM
+    JAX --&gt; TFL
+    TF --&gt; TFL
+    TFL --&gt; LQ --&gt; TFL
+    TFL --&gt; AOT --&gt; TFL
+    TFL -.-&gt; ME
+
+    TFL --&gt; CM
+    LLM --&gt; LRTLM --&gt; CM
+
+    CM --&gt; CPU
+    CM --&gt; GPU
+    CM --&gt; NPU
+</pre>
+</div>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-architecture-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;1: End-to-end LiteRT ecosystem architecture from authoring frameworks to heterogeneous hardware accelerators.
+</figcaption>
+</figure>
+</div>
+</div>
+</div>
+<hr>
+</section>
+<section id="sec-runtime" class="level2">
+<h2 class="anchored" data-anchor-id="sec-runtime" id="sec-runtime">Core LiteRT Runtime &amp; the <code>CompiledModel</code> API</h2>
+<p>At the heart of LiteRT 2.x is a clean separation between <strong>environment discovery</strong>, <strong>model compilation</strong>, and <strong>buffer-oriented execution</strong>.</p>
+<section id="key-abstractions" class="level3">
+<h3 class="anchored" data-anchor-id="key-abstractions" id="key-abstractions">Key Abstractions</h3>
+<ul>
+<li><strong><code>Environment</code>:</strong> Holds runtime configuration, accelerator plugin search paths, GPU/NPU compiler plugin handles, and execution context. Creating an <code>Environment</code> once per process (or per Play Services context) amortizes driver initialization.</li>
+<li><strong><code>CompiledModel</code>:</strong> Represents a <code>.tflite</code> model compiled for a specific target accelerator (or ordered fallback list such as <code>NPU -&gt; GPU -&gt; CPU</code>). Compilation resolves operator partitioning, kernel fusion, and static memory planning.</li>
+<li><strong><code>TensorBuffer</code>:</strong> A hardware-aware tensor container that can reside in host CPU memory, OpenCL/Vulkan/Metal GPU memory, or <code>AHardwareBuffer</code> DMA memory. Allocating <code>TensorBuffer</code> instances <strong>once</strong> during initialization and reusing them across inference calls avoids per-frame heap churn and GC pauses.</li>
+<li><strong>Signatures:</strong> Named entry points inside a <code>.tflite</code> graph (e.g., <code>serving_default</code>, <code>prefill</code>, <code>decode</code>, <code>encode_image</code>). Multi-signature models are standard for GenAI and encoder-decoder architectures.</li>
+</ul>
+</section>
+<section id="multi-platform-implementation-guide" class="level3">
+<h3 class="anchored" data-anchor-id="multi-platform-implementation-guide" id="multi-platform-implementation-guide">Multi-Platform Implementation Guide</h3>
+<p>Select your target platform below to inspect idiomatic, production-ready <code>CompiledModel</code> implementations.</p>
+<div class="tabset-margin-container"></div><div class="panel-tabset">
+<ul class="nav nav-tabs" role="tablist"><li class="nav-item" role="presentation"><a class="nav-link active" id="tabset-1-1-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-1" role="tab" aria-controls="tabset-1-1" aria-selected="true" href="">Python (<code>ai-edge-litert</code>)</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-1-2-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-2" role="tab" aria-controls="tabset-1-2" aria-selected="false" href="">Android (Kotlin)</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-1-3-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-3" role="tab" aria-controls="tabset-1-3" aria-selected="false" href="">C++ (Cross-Platform / NDK)</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-1-4-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-4" role="tab" aria-controls="tabset-1-4" aria-selected="false" href="">Web (<code>@litertjs/core</code>)</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-1-5-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-5" role="tab" aria-controls="tabset-1-5" aria-selected="false" href="">Edge Linux &amp; Raspberry Pi</a></li></ul>
+<div class="tab-content">
+<div id="tabset-1-1" class="tab-pane active" role="tabpanel" aria-labelledby="tabset-1-1-tab">
+<p>Python is the primary environment for conversion verification, local numerical parity testing, AOT compilation, and Linux/desktop scripting.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ex">pip</span> install ai-edge-litert</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="co"># Optional: For PyTorch conversion and advanced quantization</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="ex">pip</span> install litert-torch litert-quantizer</span></code></pre></div></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> numpy <span class="im">as</span> np</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> ai_edge_litert.compiled_model <span class="im">as</span> litert</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a><span class="co"># 1. Load and compile the model for the default accelerator</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>model <span class="op">=</span> litert.CompiledModel(<span class="st">"mobilenet_v3_int8.tflite"</span>)</span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a><span class="co"># 2. Inspect available signatures and tensor requirements</span></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"Signatures:"</span>, model.get_signature_keys())</span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>input_details <span class="op">=</span> model.get_input_details(signature_key<span class="op">=</span><span class="st">"serving_default"</span>)</span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a>output_details <span class="op">=</span> model.get_output_details(signature_key<span class="op">=</span><span class="st">"serving_default"</span>)</span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a><span class="co"># 3. Prepare input data matching expected dtype and shape</span></span>
+<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a>input_shape <span class="op">=</span> input_details[<span class="dv">0</span>][<span class="st">"shape"</span>]</span>
+<span id="cb2-14"><a href="#cb2-14" aria-hidden="true" tabindex="-1"></a>input_dtype <span class="op">=</span> input_details[<span class="dv">0</span>][<span class="st">"dtype"</span>]</span>
+<span id="cb2-15"><a href="#cb2-15" aria-hidden="true" tabindex="-1"></a>dummy_input <span class="op">=</span> np.zeros(input_shape, dtype<span class="op">=</span>input_dtype)</span>
+<span id="cb2-16"><a href="#cb2-16" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-17"><a href="#cb2-17" aria-hidden="true" tabindex="-1"></a><span class="co"># 4. Run inference</span></span>
+<span id="cb2-18"><a href="#cb2-18" aria-hidden="true" tabindex="-1"></a>outputs <span class="op">=</span> model.run({<span class="st">"input_0"</span>: dummy_input}, signature_key<span class="op">=</span><span class="st">"serving_default"</span>)</span>
+<span id="cb2-19"><a href="#cb2-19" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-20"><a href="#cb2-20" aria-hidden="true" tabindex="-1"></a><span class="co"># 5. Consume results</span></span>
+<span id="cb2-21"><a href="#cb2-21" aria-hidden="true" tabindex="-1"></a>logits <span class="op">=</span> outputs[<span class="st">"output_0"</span>]</span>
+<span id="cb2-22"><a href="#cb2-22" aria-hidden="true" tabindex="-1"></a>top_class <span class="op">=</span> <span class="bu">int</span>(np.argmax(logits))</span>
+<span id="cb2-23"><a href="#cb2-23" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"Predicted class index: </span><span class="sc">{</span>top_class<span class="sc">}</span><span class="ss">"</span>)</span></code></pre></div></div>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+Note
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>For legacy scripts or minimal Edge Linux environments still referencing the classic interpreter, <code>from ai_edge_litert.interpreter import Interpreter</code> remains supported as a drop-in replacement for <code>tflite_runtime.interpreter.Interpreter</code>. However, all new development should target <code>CompiledModel</code>.</p>
+</div>
+</div>
+</div>
+<div id="tabset-1-2" class="tab-pane" role="tabpanel" aria-labelledby="tabset-1-2-tab">
+<p>On Android, LiteRT is distributed via Maven (<code>com.google.ai.edge.litert</code>) and via <strong>Google Play Services</strong> (<code>play-services-litert</code>, see <a href="#sec-play-services" class="quarto-xref">Section&nbsp;1.8.2</a>).</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode kotlin code-with-copy"><code class="sourceCode kotlin"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>dependencies <span class="op">{</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Core LiteRT runtime (CompiledModel API)</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>    implementation<span class="op">(</span><span class="st">"com.google.ai.edge.litert:litert:2.3.0"</span><span class="op">)</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Optional: GPU acceleration powered by ML Drift</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>    implementation<span class="op">(</span><span class="st">"com.google.ai.edge.litert:litert-gpu:2.3.0"</span><span class="op">)</span></span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div></div>
+<p>A critical best practice on Android is <strong>single-thread confinement</strong> (running all <code>CompiledModel</code> calls on a dedicated single-threaded coroutine dispatcher) and <strong>pre-allocating <code>TensorBuffer</code> objects</strong> outside the hot loop:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode kotlin code-with-copy"><code class="sourceCode kotlin"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="im">android</span><span class="op">.</span><span class="im">content</span><span class="op">.</span><span class="im">Context</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="im">com</span><span class="op">.</span><span class="im">google</span><span class="op">.</span><span class="im">ai</span><span class="op">.</span><span class="im">edge</span><span class="op">.</span><span class="im">litert</span><span class="op">.</span><span class="im">Accelerator</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="im">com</span><span class="op">.</span><span class="im">google</span><span class="op">.</span><span class="im">ai</span><span class="op">.</span><span class="im">edge</span><span class="op">.</span><span class="im">litert</span><span class="op">.</span><span class="im">CompiledModel</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="im">com</span><span class="op">.</span><span class="im">google</span><span class="op">.</span><span class="im">ai</span><span class="op">.</span><span class="im">edge</span><span class="op">.</span><span class="im">litert</span><span class="op">.</span><span class="im">TensorBuffer</span></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="im">kotlinx</span><span class="op">.</span><span class="im">coroutines</span><span class="op">.</span><span class="im">asCoroutineDispatcher</span></span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="im">kotlinx</span><span class="op">.</span><span class="im">coroutines</span><span class="op">.</span><span class="im">withContext</span></span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="im">java</span><span class="op">.</span><span class="im">io</span><span class="op">.</span><span class="im">Closeable</span></span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="im">java</span><span class="op">.</span><span class="im">util</span><span class="op">.</span><span class="im">concurrent</span><span class="op">.</span><span class="im">Executors</span></span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> ImageClassifier<span class="op">(</span><span class="va">context</span><span class="op">:</span> <span class="dt">Context</span><span class="op">)</span> <span class="op">:</span> <span class="dt">Closeable</span> <span class="op">{</span></span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Confine all LiteRT calls to a single dedicated background thread</span></span>
+<span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a>    <span class="kw">private</span> <span class="kw">val</span> <span class="va">inferenceDispatcher</span> <span class="op">=</span> Executors<span class="op">.</span>newSingleThreadExecutor <span class="op">{</span> r <span class="op">-&gt;</span></span>
+<span id="cb4-14"><a href="#cb4-14" aria-hidden="true" tabindex="-1"></a>        Thread<span class="op">(</span>r<span class="op">,</span> <span class="st">"LiteRT-Inference"</span><span class="op">).</span>apply <span class="op">{</span> priority <span class="op">=</span> Thread<span class="op">.</span>NORM_PRIORITY <span class="op">}</span></span>
+<span id="cb4-15"><a href="#cb4-15" aria-hidden="true" tabindex="-1"></a>    <span class="op">}.</span>asCoroutineDispatcher<span class="op">()</span></span>
+<span id="cb4-16"><a href="#cb4-16" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-17"><a href="#cb4-17" aria-hidden="true" tabindex="-1"></a>    <span class="kw">private</span> <span class="kw">val</span> <span class="va">model</span><span class="op">:</span> CompiledModel</span>
+<span id="cb4-18"><a href="#cb4-18" aria-hidden="true" tabindex="-1"></a>    <span class="kw">private</span> <span class="kw">val</span> <span class="va">inputBuffers</span><span class="op">:</span> List<span class="op">&lt;</span>TensorBuffer<span class="op">&gt;</span></span>
+<span id="cb4-19"><a href="#cb4-19" aria-hidden="true" tabindex="-1"></a>    <span class="kw">private</span> <span class="kw">val</span> <span class="va">outputBuffers</span><span class="op">:</span> List<span class="op">&lt;</span>TensorBuffer<span class="op">&gt;</span></span>
+<span id="cb4-20"><a href="#cb4-20" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-21"><a href="#cb4-21" aria-hidden="true" tabindex="-1"></a>    init <span class="op">{</span></span>
+<span id="cb4-22"><a href="#cb4-22" aria-hidden="true" tabindex="-1"></a>        <span class="co">// Attempt GPU acceleration; fallback to CPU if unavailable</span></span>
+<span id="cb4-23"><a href="#cb4-23" aria-hidden="true" tabindex="-1"></a>        <span class="kw">val</span> <span class="va">options</span> <span class="op">=</span> CompiledModel<span class="op">.</span>Options<span class="op">(</span>Accelerator<span class="op">.</span>GPU<span class="op">)</span></span>
+<span id="cb4-24"><a href="#cb4-24" aria-hidden="true" tabindex="-1"></a>        model <span class="op">=</span> runCatching <span class="op">{</span></span>
+<span id="cb4-25"><a href="#cb4-25" aria-hidden="true" tabindex="-1"></a>            CompiledModel<span class="op">.</span>create<span class="op">(</span>context<span class="op">.</span>assets<span class="op">,</span> <span class="st">"classifier_fp16.tflite"</span><span class="op">,</span> options<span class="op">)</span></span>
+<span id="cb4-26"><a href="#cb4-26" aria-hidden="true" tabindex="-1"></a>        <span class="op">}.</span>getOrElse <span class="op">{</span></span>
+<span id="cb4-27"><a href="#cb4-27" aria-hidden="true" tabindex="-1"></a>            CompiledModel<span class="op">.</span>create<span class="op">(</span></span>
+<span id="cb4-28"><a href="#cb4-28" aria-hidden="true" tabindex="-1"></a>                context<span class="op">.</span>assets<span class="op">,</span></span>
+<span id="cb4-29"><a href="#cb4-29" aria-hidden="true" tabindex="-1"></a>                <span class="st">"classifier_fp16.tflite"</span><span class="op">,</span></span>
+<span id="cb4-30"><a href="#cb4-30" aria-hidden="true" tabindex="-1"></a>                CompiledModel<span class="op">.</span>Options<span class="op">(</span>Accelerator<span class="op">.</span>CPU<span class="op">)</span></span>
+<span id="cb4-31"><a href="#cb4-31" aria-hidden="true" tabindex="-1"></a>            <span class="op">)</span></span>
+<span id="cb4-32"><a href="#cb4-32" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb4-33"><a href="#cb4-33" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-34"><a href="#cb4-34" aria-hidden="true" tabindex="-1"></a>        <span class="co">// Pre-allocate TensorBuffers once for zero per-frame allocation overhead</span></span>
+<span id="cb4-35"><a href="#cb4-35" aria-hidden="true" tabindex="-1"></a>        inputBuffers <span class="op">=</span> model<span class="op">.</span>createInputBuffers<span class="op">()</span></span>
+<span id="cb4-36"><a href="#cb4-36" aria-hidden="true" tabindex="-1"></a>        outputBuffers <span class="op">=</span> model<span class="op">.</span>createOutputBuffers<span class="op">()</span></span>
+<span id="cb4-37"><a href="#cb4-37" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb4-38"><a href="#cb4-38" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-39"><a href="#cb4-39" aria-hidden="true" tabindex="-1"></a>    suspend <span class="kw">fun</span> <span class="fu">classify</span><span class="op">(</span><span class="va">inputPixels</span><span class="op">:</span> <span class="dt">FloatArray</span><span class="op">):</span> <span class="dt">FloatArray</span> <span class="op">=</span> withContext<span class="op">(</span>inferenceDispatcher<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb4-40"><a href="#cb4-40" aria-hidden="true" tabindex="-1"></a>        inputBuffers<span class="op">[</span><span class="dv">0</span><span class="op">].</span>writeFloat<span class="op">(</span>inputPixels<span class="op">)</span></span>
+<span id="cb4-41"><a href="#cb4-41" aria-hidden="true" tabindex="-1"></a>        model<span class="op">.</span>run<span class="op">(</span>inputBuffers<span class="op">,</span> outputBuffers<span class="op">)</span></span>
+<span id="cb4-42"><a href="#cb4-42" aria-hidden="true" tabindex="-1"></a>        outputBuffers<span class="op">[</span><span class="dv">0</span><span class="op">].</span>readFloat<span class="op">()</span></span>
+<span id="cb4-43"><a href="#cb4-43" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb4-44"><a href="#cb4-44" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-45"><a href="#cb4-45" aria-hidden="true" tabindex="-1"></a>    <span class="kw">override</span> <span class="kw">fun</span> <span class="fu">close</span><span class="op">()</span> <span class="op">{</span></span>
+<span id="cb4-46"><a href="#cb4-46" aria-hidden="true" tabindex="-1"></a>        inputBuffers<span class="op">.</span>forEach <span class="op">{</span> it<span class="op">.</span>close<span class="op">()</span> <span class="op">}</span></span>
+<span id="cb4-47"><a href="#cb4-47" aria-hidden="true" tabindex="-1"></a>        outputBuffers<span class="op">.</span>forEach <span class="op">{</span> it<span class="op">.</span>close<span class="op">()</span> <span class="op">}</span></span>
+<span id="cb4-48"><a href="#cb4-48" aria-hidden="true" tabindex="-1"></a>        model<span class="op">.</span>close<span class="op">()</span></span>
+<span id="cb4-49"><a href="#cb4-49" aria-hidden="true" tabindex="-1"></a>        inferenceDispatcher<span class="op">.</span>close<span class="op">()</span></span>
+<span id="cb4-50"><a href="#cb4-50" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb4-51"><a href="#cb4-51" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div></div>
+</div>
+<div id="tabset-1-3" class="tab-pane" role="tabpanel" aria-labelledby="tabset-1-3-tab">
+<p>The C++ API (<code>litert/cc/litert_compiled_model.h</code>) gives systems engineers deterministic control over memory layouts, hardware buffer interop, error propagation (<code>LITERT_ASSIGN_OR_RETURN</code>), and zero-copy pipelines.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;iostream&gt;</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;vector&gt;</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">"litert/cc/litert_compiled_model.h"</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">"litert/cc/litert_environment.h"</span></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">"litert/cc/litert_macros.h"</span></span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">"litert/cc/litert_tensor_buffer.h"</span></span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a>litert<span class="op">::</span>Expected<span class="op">&lt;</span><span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">float</span><span class="op">&gt;&gt;</span> RunInference<span class="op">(</span></span>
+<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a>    <span class="at">const</span> <span class="bu">std::</span>string<span class="op">&amp;</span> model_path<span class="op">,</span></span>
+<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a>    <span class="at">const</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">float</span><span class="op">&gt;&amp;</span> input_data<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb5-11"><a href="#cb5-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-12"><a href="#cb5-12" aria-hidden="true" tabindex="-1"></a>  <span class="co">// 1. Initialize the LiteRT Environment (discovers accelerator plugins)</span></span>
+<span id="cb5-13"><a href="#cb5-13" aria-hidden="true" tabindex="-1"></a>  LITERT_ASSIGN_OR_RETURN<span class="op">(</span><span class="kw">auto</span> env<span class="op">,</span> litert<span class="op">::</span>Environment<span class="op">::</span>Create<span class="op">({}));</span></span>
+<span id="cb5-14"><a href="#cb5-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-15"><a href="#cb5-15" aria-hidden="true" tabindex="-1"></a>  <span class="co">// 2. Compile the model targeting GPU with CPU fallback</span></span>
+<span id="cb5-16"><a href="#cb5-16" aria-hidden="true" tabindex="-1"></a>  LITERT_ASSIGN_OR_RETURN<span class="op">(</span></span>
+<span id="cb5-17"><a href="#cb5-17" aria-hidden="true" tabindex="-1"></a>      <span class="kw">auto</span> compiled_model<span class="op">,</span></span>
+<span id="cb5-18"><a href="#cb5-18" aria-hidden="true" tabindex="-1"></a>      litert<span class="op">::</span>CompiledModel<span class="op">::</span>Create<span class="op">(</span></span>
+<span id="cb5-19"><a href="#cb5-19" aria-hidden="true" tabindex="-1"></a>          env<span class="op">,</span> model_path<span class="op">,</span></span>
+<span id="cb5-20"><a href="#cb5-20" aria-hidden="true" tabindex="-1"></a>          kLiteRtHwAcceleratorGpu <span class="op">|</span> kLiteRtHwAcceleratorCpu<span class="op">));</span></span>
+<span id="cb5-21"><a href="#cb5-21" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-22"><a href="#cb5-22" aria-hidden="true" tabindex="-1"></a>  <span class="co">// 3. Allocate input and output TensorBuffers for the default signature</span></span>
+<span id="cb5-23"><a href="#cb5-23" aria-hidden="true" tabindex="-1"></a>  LITERT_ASSIGN_OR_RETURN<span class="op">(</span><span class="kw">auto</span> input_buffers<span class="op">,</span></span>
+<span id="cb5-24"><a href="#cb5-24" aria-hidden="true" tabindex="-1"></a>                          compiled_model<span class="op">.</span>CreateInputBuffers<span class="op">());</span></span>
+<span id="cb5-25"><a href="#cb5-25" aria-hidden="true" tabindex="-1"></a>  LITERT_ASSIGN_OR_RETURN<span class="op">(</span><span class="kw">auto</span> output_buffers<span class="op">,</span></span>
+<span id="cb5-26"><a href="#cb5-26" aria-hidden="true" tabindex="-1"></a>                          compiled_model<span class="op">.</span>CreateOutputBuffers<span class="op">());</span></span>
+<span id="cb5-27"><a href="#cb5-27" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-28"><a href="#cb5-28" aria-hidden="true" tabindex="-1"></a>  <span class="co">// 4. Write input data (or wrap an AHardwareBuffer / OpenCL buffer for zero-copy)</span></span>
+<span id="cb5-29"><a href="#cb5-29" aria-hidden="true" tabindex="-1"></a>  LITERT_RETURN_IF_ERROR<span class="op">(</span>input_buffers<span class="op">[</span><span class="dv">0</span><span class="op">].</span>Write<span class="op">&lt;</span><span class="dt">float</span><span class="op">&gt;(</span></span>
+<span id="cb5-30"><a href="#cb5-30" aria-hidden="true" tabindex="-1"></a>      absl<span class="op">::</span>MakeConstSpan<span class="op">(</span>input_data<span class="op">)));</span></span>
+<span id="cb5-31"><a href="#cb5-31" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-32"><a href="#cb5-32" aria-hidden="true" tabindex="-1"></a>  <span class="co">// 5. Execute inference</span></span>
+<span id="cb5-33"><a href="#cb5-33" aria-hidden="true" tabindex="-1"></a>  LITERT_RETURN_IF_ERROR<span class="op">(</span>compiled_model<span class="op">.</span>Run<span class="op">(</span>input_buffers<span class="op">,</span> output_buffers<span class="op">));</span></span>
+<span id="cb5-34"><a href="#cb5-34" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-35"><a href="#cb5-35" aria-hidden="true" tabindex="-1"></a>  <span class="co">// 6. Read output tensor data</span></span>
+<span id="cb5-36"><a href="#cb5-36" aria-hidden="true" tabindex="-1"></a>  LITERT_ASSIGN_OR_RETURN<span class="op">(</span><span class="kw">auto</span> output_size<span class="op">,</span> output_buffers<span class="op">[</span><span class="dv">0</span><span class="op">].</span>Size<span class="op">());</span></span>
+<span id="cb5-37"><a href="#cb5-37" aria-hidden="true" tabindex="-1"></a>  <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">float</span><span class="op">&gt;</span> output_data<span class="op">(</span>output_size <span class="op">/</span> <span class="kw">sizeof</span><span class="op">(</span><span class="dt">float</span><span class="op">));</span></span>
+<span id="cb5-38"><a href="#cb5-38" aria-hidden="true" tabindex="-1"></a>  LITERT_RETURN_IF_ERROR<span class="op">(</span>output_buffers<span class="op">[</span><span class="dv">0</span><span class="op">].</span>Read<span class="op">&lt;</span><span class="dt">float</span><span class="op">&gt;(</span></span>
+<span id="cb5-39"><a href="#cb5-39" aria-hidden="true" tabindex="-1"></a>      absl<span class="op">::</span>MakeSpan<span class="op">(</span>output_data<span class="op">)));</span></span>
+<span id="cb5-40"><a href="#cb5-40" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-41"><a href="#cb5-41" aria-hidden="true" tabindex="-1"></a>  <span class="cf">return</span> output_data<span class="op">;</span></span>
+<span id="cb5-42"><a href="#cb5-42" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div></div>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+Tip
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p><strong>Zero-Copy Hardware Buffer Interop:</strong> In camera or AR/VR pipelines, copying a 4K frame from an Android <code>Surface</code> / <code>AHardwareBuffer</code> to CPU RAM and back to the GPU can cost 5–12 ms per frame. Use <code>TensorBuffer::CreateFromAhwb(...)</code> or OpenGL/Vulkan buffer wrappers to bind the camera’s GPU texture directly as the model’s input <code>TensorBuffer</code>.</p>
+</div>
+</div>
+</div>
+<div id="tabset-1-4" class="tab-pane" role="tabpanel" aria-labelledby="tabset-1-4-tab">
+<p><strong>LiteRT.js</strong> brings <code>.tflite</code> models to modern web browsers with zero server round-trips, running on <strong>WebGPU</strong> (via ML Drift compute shaders) with automatic fallback to <strong>WebAssembly (Wasm + XNNPACK SIMD)</strong>.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="ex">npm</span> install @litertjs/core</span></code></pre></div></div>
+<div class="callout callout-style-default callout-important callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+Important
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>Copy the <code>.wasm</code> runtime binaries from <code>node_modules/@litertjs/core/wasm/</code> into your web server’s static public directory (e.g., <code>/public/wasm/</code>) so <code>loadLiteRt()</code> can fetch them at runtime.</p>
+</div>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7"><pre class="sourceCode javascript code-with-copy"><code class="sourceCode javascript"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> { loadLiteRt<span class="op">,</span> loadAndCompile<span class="op">,</span> Tensor } <span class="im">from</span> <span class="st">'@litertjs/core'</span><span class="op">;</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a><span class="kw">async</span> <span class="kw">function</span> <span class="fu">runWebInference</span>() {</span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>  <span class="co">// 1. Initialize the LiteRT Wasm runtime</span></span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>  <span class="cf">await</span> <span class="fu">loadLiteRt</span>(<span class="st">'/wasm/'</span>)<span class="op">;</span></span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>  <span class="co">// 2. Load and compile for WebGPU (options: 'webgpu', 'webnn', 'wasm')</span></span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>  <span class="co">// Unsupported WebGPU ops automatically partition and fall back to Wasm CPU.</span></span>
+<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>  <span class="kw">const</span> model <span class="op">=</span> <span class="cf">await</span> <span class="fu">loadAndCompile</span>(<span class="st">'/models/mobilenet_v3.tflite'</span><span class="op">,</span> {</span>
+<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a>    <span class="dt">accelerator</span><span class="op">:</span> <span class="st">'webgpu'</span><span class="op">,</span></span>
+<span id="cb7-11"><a href="#cb7-11" aria-hidden="true" tabindex="-1"></a>  })<span class="op">;</span></span>
+<span id="cb7-12"><a href="#cb7-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb7-13"><a href="#cb7-13" aria-hidden="true" tabindex="-1"></a>  <span class="co">// 3. Create an input tensor (shape: [1, 3, 224, 224])</span></span>
+<span id="cb7-14"><a href="#cb7-14" aria-hidden="true" tabindex="-1"></a>  <span class="kw">const</span> inputData <span class="op">=</span> <span class="kw">new</span> <span class="bu">Float32Array</span>(<span class="dv">1</span> <span class="op">*</span> <span class="dv">3</span> <span class="op">*</span> <span class="dv">224</span> <span class="op">*</span> <span class="dv">224</span>)<span class="op">.</span><span class="fu">fill</span>(<span class="fl">0.5</span>)<span class="op">;</span></span>
+<span id="cb7-15"><a href="#cb7-15" aria-hidden="true" tabindex="-1"></a>  <span class="kw">const</span> inputTensor <span class="op">=</span> <span class="kw">new</span> <span class="fu">Tensor</span>(inputData<span class="op">,</span> [<span class="dv">1</span><span class="op">,</span> <span class="dv">3</span><span class="op">,</span> <span class="dv">224</span><span class="op">,</span> <span class="dv">224</span>])<span class="op">;</span></span>
+<span id="cb7-16"><a href="#cb7-16" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb7-17"><a href="#cb7-17" aria-hidden="true" tabindex="-1"></a>  <span class="cf">try</span> {</span>
+<span id="cb7-18"><a href="#cb7-18" aria-hidden="true" tabindex="-1"></a>    <span class="co">// 4. Execute inference on WebGPU</span></span>
+<span id="cb7-19"><a href="#cb7-19" aria-hidden="true" tabindex="-1"></a>    <span class="kw">const</span> outputs <span class="op">=</span> <span class="cf">await</span> model<span class="op">.</span><span class="fu">run</span>(inputTensor)<span class="op">;</span></span>
+<span id="cb7-20"><a href="#cb7-20" aria-hidden="true" tabindex="-1"></a>    <span class="kw">const</span> outputTensor <span class="op">=</span> outputs[<span class="dv">0</span>]<span class="op">;</span></span>
+<span id="cb7-21"><a href="#cb7-21" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb7-22"><a href="#cb7-22" aria-hidden="true" tabindex="-1"></a>    <span class="co">// 5. Transfer output from GPU memory back to Wasm/JS TypedArray</span></span>
+<span id="cb7-23"><a href="#cb7-23" aria-hidden="true" tabindex="-1"></a>    <span class="kw">const</span> cpuTensor <span class="op">=</span> <span class="cf">await</span> outputTensor<span class="op">.</span><span class="fu">moveTo</span>(<span class="st">'wasm'</span>)<span class="op">;</span></span>
+<span id="cb7-24"><a href="#cb7-24" aria-hidden="true" tabindex="-1"></a>    <span class="kw">const</span> probabilities <span class="op">=</span> cpuTensor<span class="op">.</span><span class="fu">toTypedArray</span>()<span class="op">;</span></span>
+<span id="cb7-25"><a href="#cb7-25" aria-hidden="true" tabindex="-1"></a>    <span class="bu">console</span><span class="op">.</span><span class="fu">log</span>(<span class="st">'Top probabilities:'</span><span class="op">,</span> probabilities<span class="op">.</span><span class="fu">slice</span>(<span class="dv">0</span><span class="op">,</span> <span class="dv">5</span>))<span class="op">;</span></span>
+<span id="cb7-26"><a href="#cb7-26" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb7-27"><a href="#cb7-27" aria-hidden="true" tabindex="-1"></a>    <span class="co">// 6. Explicit memory cleanup is mandatory in Wasm/WebGPU</span></span>
+<span id="cb7-28"><a href="#cb7-28" aria-hidden="true" tabindex="-1"></a>    cpuTensor<span class="op">.</span><span class="fu">delete</span>()<span class="op">;</span></span>
+<span id="cb7-29"><a href="#cb7-29" aria-hidden="true" tabindex="-1"></a>    outputTensor<span class="op">.</span><span class="fu">delete</span>()<span class="op">;</span></span>
+<span id="cb7-30"><a href="#cb7-30" aria-hidden="true" tabindex="-1"></a>  } <span class="cf">finally</span> {</span>
+<span id="cb7-31"><a href="#cb7-31" aria-hidden="true" tabindex="-1"></a>    inputTensor<span class="op">.</span><span class="fu">delete</span>()<span class="op">;</span></span>
+<span id="cb7-32"><a href="#cb7-32" aria-hidden="true" tabindex="-1"></a>    model<span class="op">.</span><span class="fu">delete</span>()<span class="op">;</span></span>
+<span id="cb7-33"><a href="#cb7-33" aria-hidden="true" tabindex="-1"></a>  }</span>
+<span id="cb7-34"><a href="#cb7-34" aria-hidden="true" tabindex="-1"></a>}</span></code></pre></div></div>
+<div class="callout callout-style-default callout-warning callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+Warning
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p><strong>Memory Management:</strong> JavaScript’s garbage collector does not track WebGPU buffers or WebAssembly linear heap allocations. Always call <code>.delete()</code> on every <code>Tensor</code> and <code>CompiledModel</code> inside <code>try/finally</code> blocks to prevent GPU OOM crashes in long-running web apps.</p>
+</div>
+</div>
+</div>
+<div id="tabset-1-5" class="tab-pane" role="tabpanel" aria-labelledby="tabset-1-5-tab">
+<p>LiteRT runs natively on 64-bit ARM Linux devices (Raspberry Pi 4/5, NVIDIA Jetson CPU/Vulkan, industrial gateways, and x86_64 edge servers).</p>
+<ul>
+<li><strong>CPU Acceleration:</strong> XNNPACK automatically leverages ARMv8.2+ NEON <code>dotprod</code> and <code>i8mm</code> instructions on Raspberry Pi 5 (Cortex-A76), delivering dramatic speedups for INT8 and FP16 models.</li>
+<li><strong>GPU Acceleration:</strong> On Raspberry Pi 5 running 64-bit Raspberry Pi OS with Mesa <strong>V3DV</strong> Vulkan drivers, LiteRT can offload compatible workloads to the VideoCore VII GPU.</li>
+<li><strong>Deployment Options:</strong> Install <code>ai-edge-litert</code> via <code>pip</code> on <code>aarch64</code> Linux for Python services, or link the C++ <code>libLiteRt.so</code> shared library for headless C++/Rust daemons.</li>
+</ul>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="co"># On Raspberry Pi 5 (64-bit OS / aarch64)</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-m</span> venv litert-env <span class="kw">&amp;&amp;</span> <span class="bu">source</span> litert-env/bin/activate</span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="ex">pip</span> install ai-edge-litert numpy</span></code></pre></div></div>
+</div>
+</div>
+</div>
+<hr>
+</section>
+</section>
+<section id="sec-migration" class="level2">
+<h2 class="anchored" data-anchor-id="sec-migration" id="sec-migration">Migrating from Legacy TensorFlow Lite to LiteRT</h2>
+<p>Google has placed legacy <code>org.tensorflow.lite.*</code> and <code>tflite-runtime</code> packages into maintenance mode. All new features—including NPU AOT compilation, ML Drift GPU acceleration, and LiteRT-LM—are exclusively shipped in LiteRT. Use <a href="#tbl-migration" class="quarto-xref">Table&nbsp;1</a> to map legacy dependencies to their modern LiteRT equivalents.</p>
+<div id="tbl-migration" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-tbl figure">
+<figcaption class="quarto-float-caption-top quarto-float-caption quarto-float-tbl" id="tbl-migration-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Table&nbsp;1: Mapping of legacy TensorFlow Lite dependencies and APIs to modern LiteRT equivalents.
+</figcaption>
+<div aria-describedby="tbl-migration-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Platform</th>
+<th style="text-align: left;">Legacy TFLite</th>
+<th style="text-align: left;">Modern LiteRT</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;"><strong>Android (Gradle)</strong></td>
+<td style="text-align: left;"><code>org.tensorflow:tensorflow-lite</code></td>
+<td style="text-align: left;"><code>com.google.ai.edge.litert:litert:2.3.0</code></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><strong>Android GPU</strong></td>
+<td style="text-align: left;"><code>org.tensorflow:tensorflow-lite-gpu</code></td>
+<td style="text-align: left;"><code>com.google.ai.edge.litert:litert-gpu:2.3.0</code></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><strong>Android Play Services</strong></td>
+<td style="text-align: left;"><code>com.google.android.gms:play-services-tflite-java</code></td>
+<td style="text-align: left;"><code>com.google.android.gms:play-services-litert</code></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><strong>Python Runtime</strong></td>
+<td style="text-align: left;"><code>tflite-runtime</code> / <code>tf.lite.Interpreter</code></td>
+<td style="text-align: left;"><code>ai-edge-litert</code> (<code>CompiledModel</code> / <code>Interpreter</code>)</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><strong>PyTorch Conversion</strong></td>
+<td style="text-align: left;"><code>ai-edge-torch</code> / ONNX→TF→TFLite</td>
+<td style="text-align: left;"><code>litert-torch</code> (<code>ai-edge-torch</code> successor)</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><strong>Quantization Toolkit</strong></td>
+<td style="text-align: left;"><code>tf.lite.TFLiteConverter</code> / <code>ai-edge-quantizer</code></td>
+<td style="text-align: left;"><code>litert-quantizer</code></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><strong>C++ Entry Point</strong></td>
+<td style="text-align: left;"><code>tflite::InterpreterBuilder</code> + <code>TfLiteDelegate</code></td>
+<td style="text-align: left;"><code>litert::Environment</code> + <code>litert::CompiledModel</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+</figure>
+</div>
+<section id="key-migration-pitfalls-to-watch-for" class="level3">
+<h3 class="anchored" data-anchor-id="key-migration-pitfalls-to-watch-for" id="key-migration-pitfalls-to-watch-for">Key Migration Pitfalls to Watch For</h3>
+<ol type="1">
+<li><strong>Removing Legacy <code>TfLiteDelegate</code> Boilerplate:</strong> With <code>CompiledModel</code>, you no longer manually instantiate <code>GpuDelegate</code> or <code>NnApiDelegate</code> (Android NNAPI is deprecated as of Android 15). Instead, specify <code>Accelerator.NPU</code>, <code>Accelerator.GPU</code>, or <code>Accelerator.CPU</code> in <code>CompiledModel.Options</code>.</li>
+<li><strong>Tensor Lifecycle:</strong> Unlike the legacy <code>Interpreter</code> where input/output arrays were implicitly copied on <code>interpreter.run(input, output)</code>, <code>CompiledModel</code> uses explicit <code>TensorBuffer</code> instances. Allocate them once and reuse them.</li>
+<li><strong>ProGuard / R8 Rules:</strong> Update your Android ProGuard rules to keep <code>com.google.ai.edge.litert.**</code> instead of (or in addition to) <code>org.tensorflow.lite.**</code>.</li>
+</ol>
+<hr>
+</section>
+</section>
+<section id="sec-conversion" class="level2">
+<h2 class="anchored" data-anchor-id="sec-conversion" id="sec-conversion">Model Conversion Across Frameworks</h2>
+<p>LiteRT’s <code>.tflite</code> FlatBuffer is a universal intermediate representation. Modern conversion bypasses brittle multi-hop pipelines (like PyTorch → ONNX → TensorFlow → TFLite) in favor of direct compiler bridges.</p>
+<div class="tabset-margin-container"></div><div class="panel-tabset">
+<ul class="nav nav-tabs" role="tablist"><li class="nav-item" role="presentation"><a class="nav-link active" id="tabset-2-1-tab" data-bs-toggle="tab" data-bs-target="#tabset-2-1" role="tab" aria-controls="tabset-2-1" aria-selected="true" href="">PyTorch (<code>litert-torch</code>)</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-2-2-tab" data-bs-toggle="tab" data-bs-target="#tabset-2-2" role="tab" aria-controls="tabset-2-2" aria-selected="false" href="">JAX (<code>jax2tf</code>)</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-2-3-tab" data-bs-toggle="tab" data-bs-target="#tabset-2-3" role="tab" aria-controls="tabset-2-3" aria-selected="false" href="">TensorFlow / Keras</a></li></ul>
+<div class="tab-content">
+<div id="tabset-2-1" class="tab-pane active" role="tabpanel" aria-labelledby="tabset-2-1-tab">
+<p><code>litert-torch</code> (evolved from <code>ai-edge-torch</code>) uses PyTorch 2’s native <code>torch.export</code> graph capture and lowers StableHLO directly into a LiteRT FlatBuffer.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> torch</span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> torchvision</span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> litert_torch  <span class="co"># or `import ai_edge_torch` on older releases</span></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a><span class="co"># 1. Load a PyTorch model in eval mode</span></span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>resnet18 <span class="op">=</span> torchvision.models.resnet18(weights<span class="op">=</span><span class="st">"DEFAULT"</span>).<span class="bu">eval</span>()</span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a>sample_inputs <span class="op">=</span> (torch.randn(<span class="dv">1</span>, <span class="dv">3</span>, <span class="dv">224</span>, <span class="dv">224</span>),)</span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a><span class="co"># 2. Convert directly to a LiteRT EdgeModel</span></span>
+<span id="cb9-10"><a href="#cb9-10" aria-hidden="true" tabindex="-1"></a>edge_model <span class="op">=</span> litert_torch.convert(resnet18, sample_inputs)</span>
+<span id="cb9-11"><a href="#cb9-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-12"><a href="#cb9-12" aria-hidden="true" tabindex="-1"></a><span class="co"># 3. Verify numerical parity locally against PyTorch</span></span>
+<span id="cb9-13"><a href="#cb9-13" aria-hidden="true" tabindex="-1"></a>pt_out <span class="op">=</span> resnet18(<span class="op">*</span>sample_inputs).detach().numpy()</span>
+<span id="cb9-14"><a href="#cb9-14" aria-hidden="true" tabindex="-1"></a>litert_out <span class="op">=</span> edge_model(<span class="op">*</span>sample_inputs)</span>
+<span id="cb9-15"><a href="#cb9-15" aria-hidden="true" tabindex="-1"></a>max_diff <span class="op">=</span> <span class="bu">abs</span>(pt_out <span class="op">-</span> litert_out).<span class="bu">max</span>()</span>
+<span id="cb9-16"><a href="#cb9-16" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"Max absolute difference vs PyTorch: </span><span class="sc">{</span>max_diff<span class="sc">:.6f}</span><span class="ss">"</span>)</span>
+<span id="cb9-17"><a href="#cb9-17" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-18"><a href="#cb9-18" aria-hidden="true" tabindex="-1"></a><span class="co"># 4. Export the .tflite FlatBuffer</span></span>
+<span id="cb9-19"><a href="#cb9-19" aria-hidden="true" tabindex="-1"></a>edge_model.export(<span class="st">"resnet18_fp32.tflite"</span>)</span></code></pre></div></div>
+<p>For encoder-decoder models or stateful architectures, register multiple signatures in a single <code>.tflite</code> file:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a>edge_model <span class="op">=</span> (</span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>    litert_torch.signature(<span class="st">"encode"</span>, encoder_module, (sample_image,))</span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>    .signature(<span class="st">"decode"</span>, decoder_module, (sample_embedding, sample_tokens))</span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>    .convert()</span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a>edge_model.export(<span class="st">"multimodal_model.tflite"</span>)</span></code></pre></div></div>
+</div>
+<div id="tabset-2-2" class="tab-pane" role="tabpanel" aria-labelledby="tabset-2-2-tab">
+<p>JAX models convert cleanly to LiteRT via <code>jax.export</code> / <code>jax2tf</code> (lowering through StableHLO) into the LiteRT converter:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> jax</span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> jax.numpy <span class="im">as</span> jnp</span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> tensorflow <span class="im">as</span> tf</span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> jax.experimental <span class="im">import</span> jax2tf</span>
+<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> predict(params, x):</span>
+<span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> jnp.dot(x, params[<span class="st">"w"</span>]) <span class="op">+</span> params[<span class="st">"b"</span>]</span>
+<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a>params <span class="op">=</span> {<span class="st">"w"</span>: jnp.ones((<span class="dv">128</span>, <span class="dv">10</span>)), <span class="st">"b"</span>: jnp.zeros((<span class="dv">10</span>,))}</span>
+<span id="cb11-10"><a href="#cb11-10" aria-hidden="true" tabindex="-1"></a>sample_x <span class="op">=</span> jnp.zeros((<span class="dv">1</span>, <span class="dv">128</span>), dtype<span class="op">=</span>jnp.float32)</span>
+<span id="cb11-11"><a href="#cb11-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-12"><a href="#cb11-12" aria-hidden="true" tabindex="-1"></a><span class="co"># Wrap JAX function as a TF function with native serialization</span></span>
+<span id="cb11-13"><a href="#cb11-13" aria-hidden="true" tabindex="-1"></a>tf_fn <span class="op">=</span> tf.function(</span>
+<span id="cb11-14"><a href="#cb11-14" aria-hidden="true" tabindex="-1"></a>    jax2tf.convert(<span class="kw">lambda</span> x: predict(params, x), native_serialization<span class="op">=</span><span class="va">True</span>),</span>
+<span id="cb11-15"><a href="#cb11-15" aria-hidden="true" tabindex="-1"></a>    autograph<span class="op">=</span><span class="va">False</span>,</span>
+<span id="cb11-16"><a href="#cb11-16" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb11-17"><a href="#cb11-17" aria-hidden="true" tabindex="-1"></a>concrete_fn <span class="op">=</span> tf_fn.get_concrete_function(</span>
+<span id="cb11-18"><a href="#cb11-18" aria-hidden="true" tabindex="-1"></a>    tf.TensorSpec(sample_x.shape, tf.float32)</span>
+<span id="cb11-19"><a href="#cb11-19" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb11-20"><a href="#cb11-20" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-21"><a href="#cb11-21" aria-hidden="true" tabindex="-1"></a>converter <span class="op">=</span> tf.lite.TFLiteConverter.from_concrete_functions([concrete_fn])</span>
+<span id="cb11-22"><a href="#cb11-22" aria-hidden="true" tabindex="-1"></a>tflite_bytes <span class="op">=</span> converter.convert()</span>
+<span id="cb11-23"><a href="#cb11-23" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-24"><a href="#cb11-24" aria-hidden="true" tabindex="-1"></a><span class="cf">with</span> <span class="bu">open</span>(<span class="st">"jax_mlp.tflite"</span>, <span class="st">"wb"</span>) <span class="im">as</span> f:</span>
+<span id="cb11-25"><a href="#cb11-25" aria-hidden="true" tabindex="-1"></a>    f.write(tflite_bytes)</span></code></pre></div></div>
+</div>
+<div id="tabset-2-3" class="tab-pane" role="tabpanel" aria-labelledby="tabset-2-3-tab">
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> tensorflow <span class="im">as</span> tf</span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>model <span class="op">=</span> tf.keras.applications.MobileNetV3Small(weights<span class="op">=</span><span class="st">"imagenet"</span>)</span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>converter <span class="op">=</span> tf.lite.TFLiteConverter.from_keras_model(model)</span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a><span class="co"># Enable default optimizations (e.g., constant folding, op fusion)</span></span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>converter.optimizations <span class="op">=</span> [tf.lite.Optimize.DEFAULT]</span>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a>tflite_model <span class="op">=</span> converter.convert()</span>
+<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a><span class="cf">with</span> <span class="bu">open</span>(<span class="st">"mobilenet_v3_small.tflite"</span>, <span class="st">"wb"</span>) <span class="im">as</span> f:</span>
+<span id="cb12-11"><a href="#cb12-11" aria-hidden="true" tabindex="-1"></a>    f.write(tflite_model)</span></code></pre></div></div>
+</div>
+</div>
+</div>
+<section id="graph-inspection-verification" class="level3">
+<h3 class="anchored" data-anchor-id="graph-inspection-verification" id="graph-inspection-verification">Graph Inspection &amp; Verification</h3>
+<p>Before deploying any converted model to a device, inspect the graph to verify operator compatibility, tensor layouts (NHWC vs.&nbsp;NCHW transposes), and quantization boundaries:</p>
+<ul>
+<li><strong>Google Model Explorer (<code>pip install ai-edge-model-explorer</code>):</strong> Interactive, GPU-accelerated graph visualizer built specifically for massive models (transformers, diffusion models, multi-signature <code>.tflite</code> files). It supports side-by-side diffing and per-node latency overlays.</li>
+<li><strong>Netron:</strong> Lightweight desktop/web viewer ideal for quick inspection of tensor shapes, dtypes, and operator attributes.</li>
+</ul>
+<hr>
+</section>
+</section>
+<section id="sec-quantization" class="level2">
+<h2 class="anchored" data-anchor-id="sec-quantization" id="sec-quantization">Optimization &amp; Quantization Engineering</h2>
+<p>Unoptimized FP32 models waste memory bandwidth, drain battery, and <strong>cannot run efficiently on mobile NPUs</strong>. Quantization reduces both memory footprint (2× to 8×) and compute latency by mapping floating-point weights and/or activations to low-bit integers. <a href="#tbl-quantization" class="quarto-xref">Table&nbsp;2</a> summarizes the trade-offs across schemes.</p>
+<div id="tbl-quantization" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-tbl figure">
+<figcaption class="quarto-float-caption-top quarto-float-caption quarto-float-tbl" id="tbl-quantization-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Table&nbsp;2: Quantization scheme selection matrix for LiteRT deployments.
+</figcaption>
+<div aria-describedby="tbl-quantization-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<table class="caption-top table">
+<colgroup>
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Scheme</th>
+<th style="text-align: left;">Weights</th>
+<th style="text-align: left;">Activations</th>
+<th style="text-align: left;">Size Reduction</th>
+<th style="text-align: left;">Best Hardware Target</th>
+<th style="text-align: left;">Typical Accuracy Impact</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;"><strong>FP16</strong></td>
+<td style="text-align: left;">FP16</td>
+<td style="text-align: left;">FP16 / FP32</td>
+<td style="text-align: left;">2×</td>
+<td style="text-align: left;">Mobile GPU (ML Drift), WebGPU</td>
+<td style="text-align: left;">Virtually zero</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><strong>Dynamic Range (DRQ)</strong></td>
+<td style="text-align: left;">INT8</td>
+<td style="text-align: left;">FP32 (dynamically quantized)</td>
+<td style="text-align: left;">4×</td>
+<td style="text-align: left;">CPU (XNNPACK)</td>
+<td style="text-align: left;">Very low</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><strong>Full Integer PTQ (INT8)</strong></td>
+<td style="text-align: left;">INT8</td>
+<td style="text-align: left;">INT8</td>
+<td style="text-align: left;">4×</td>
+<td style="text-align: left;"><strong>NPU (Mandatory)</strong>, CPU, Edge TPU</td>
+<td style="text-align: left;">Low (requires calibration)</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><strong>INT16×8 (A16W8)</strong></td>
+<td style="text-align: left;">INT8</td>
+<td style="text-align: left;">INT16</td>
+<td style="text-align: left;">4×</td>
+<td style="text-align: left;">NPU (QNN/NeuroPilot), CPU</td>
+<td style="text-align: left;">Minimal (ideal for audio/ASR/super-res)</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><strong>Weight-Only INT4 / Blockwise</strong></td>
+<td style="text-align: left;">INT4 (per-channel or block-32/64)</td>
+<td style="text-align: left;">FP16 / FP32 / INT8</td>
+<td style="text-align: left;">6×–8×</td>
+<td style="text-align: left;"><strong>LLMs / GenAI</strong> (CPU, GPU, NPU)</td>
+<td style="text-align: left;">Low with blockwise scaling</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><strong>QAT (Quantization-Aware Training)</strong></td>
+<td style="text-align: left;">INT8 / INT4</td>
+<td style="text-align: left;">INT8</td>
+<td style="text-align: left;">4×–8×</td>
+<td style="text-align: left;">NPU, CPU (accuracy-critical)</td>
+<td style="text-align: left;">Best possible recovery</td>
+</tr>
+</tbody>
+</table>
+</div>
+</figure>
+</div>
+<section id="advanced-post-training-quantization-with-litert-quantizer" class="level3">
+<h3 class="anchored" data-anchor-id="advanced-post-training-quantization-with-litert-quantizer" id="advanced-post-training-quantization-with-litert-quantizer">Advanced Post-Training Quantization with <code>litert-quantizer</code></h3>
+<p><code>litert-quantizer</code> (formerly <code>ai-edge-quantizer</code>) replaces rigid all-or-nothing converter flags with a <strong>composable, recipe-based quantization engine</strong> that supports mixed precision (e.g., keeping sensitive attention or final projection layers in FP16/INT16 while quantizing convolutions and FFNs to INT8/INT4).</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> litert_quantizer <span class="im">import</span> quantizer</span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> litert_quantizer <span class="im">import</span> recipe</span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a><span class="co"># 1. Load a floating-point .tflite model</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>qt <span class="op">=</span> quantizer.Quantizer(<span class="st">"vision_transformer_fp32.tflite"</span>)</span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a><span class="co"># 2. Apply a base quantization recipe (e.g., dynamic INT8 or INT4 weight-only)</span></span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a>qt.load_quantization_recipe(recipe.dynamic_wi8_afp32())</span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a><span class="co"># 3. Override sensitive layers with higher precision (mixed-precision regex targeting)</span></span>
+<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a><span class="co"># Keep the final classification head in FP32 to preserve top-1 accuracy</span></span>
+<span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a>qt.update_quantization_recipe(</span>
+<span id="cb13-13"><a href="#cb13-13" aria-hidden="true" tabindex="-1"></a>    regex<span class="op">=</span><span class="st">".*classifier_head.*"</span>,</span>
+<span id="cb13-14"><a href="#cb13-14" aria-hidden="true" tabindex="-1"></a>    operation_name<span class="op">=</span>quantizer.qtyping.TFLOperationName.FULLY_CONNECTED,</span>
+<span id="cb13-15"><a href="#cb13-15" aria-hidden="true" tabindex="-1"></a>    algorithm_key<span class="op">=</span>quantizer.algorithm_manager.AlgorithmName.NO_QUANTIZE,</span>
+<span id="cb13-16"><a href="#cb13-16" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb13-17"><a href="#cb13-17" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-18"><a href="#cb13-18" aria-hidden="true" tabindex="-1"></a><span class="co"># 4. Quantize and export</span></span>
+<span id="cb13-19"><a href="#cb13-19" aria-hidden="true" tabindex="-1"></a>quantized_result <span class="op">=</span> qt.quantize()</span>
+<span id="cb13-20"><a href="#cb13-20" aria-hidden="true" tabindex="-1"></a>quantized_result.export_model(<span class="st">"vision_transformer_mixed_int8.tflite"</span>)</span></code></pre></div></div>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+Tip
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p><strong>Calibration Best Practices for Full-Integer (INT8) PTQ</strong></p>
+<ul>
+<li>Use <strong>100–500 representative samples</strong> drawn from your real production distribution (never random noise).</li>
+<li>Include edge cases (low-light camera frames, noisy audio, rare classes) so activation min/max ranges don’t clip real-world signals.</li>
+<li>Always run a <strong>numerical accuracy regression suite</strong> (cosine similarity, top-1/top-5 accuracy, mAP, or WER) comparing the quantized <code>.tflite</code> against the FP32 baseline before shipping.</li>
+</ul>
+</div>
+</div>
+<hr>
+</section>
+</section>
+<section id="sec-acceleration" class="level2">
+<h2 class="anchored" data-anchor-id="sec-acceleration" id="sec-acceleration">Hardware Acceleration Deep Dive: CPU, GPU, &amp; NPU</h2>
+<p>Achieving peak on-device performance requires matching your model’s arithmetic profile to the right processor—and preventing <strong>graph fragmentation</strong> (where unsupported ops force expensive CPU↔︎accelerator memory ping-ponging).</p>
+<section id="cpu-execution-xnnpack-ynnpack" class="level3">
+<h3 class="anchored" data-anchor-id="cpu-execution-xnnpack-ynnpack" id="cpu-execution-xnnpack-ynnpack">CPU Execution (XNNPACK &amp; YNNPACK)</h3>
+<p>LiteRT’s default CPU backend uses <strong>XNNPACK</strong> (and next-gen <strong>YNNPACK</strong> kernels for modern quantized/GenAI ops), heavily hand-tuned for ARM NEON (<code>dotprod</code>, <code>i8mm</code>, <code>fp16</code>) and x86 AVX2/AVX-512.</p>
+<div class="callout callout-style-default callout-warning callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+Warning
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p><strong>Avoid big.LITTLE Thread Contention:</strong> Do <strong>not</strong> blindly set <code>num_threads = Runtime.getRuntime().availableProcessors()</code>. On mobile ARM big.LITTLE SoCs (e.g., 1 Prime + 3 Performance + 4 Efficiency cores), spawning 8 threads forces fast cores to stall waiting for slow efficiency cores at synchronization barriers. Benchmark 2, 4, and 6 threads; <strong>4 threads</strong> is frequently the sweet spot on flagship Android phones.</p>
+</div>
+</div>
+</section>
+<section id="gpu-acceleration-ml-drift" class="level3">
+<h3 class="anchored" data-anchor-id="gpu-acceleration-ml-drift" id="gpu-acceleration-ml-drift">GPU Acceleration (ML Drift)</h3>
+<p>LiteRT’s GPU runtime is powered by <strong>ML Drift</strong>, generating highly fused compute shaders for:</p>
+<ul>
+<li><strong>Android:</strong> OpenCL (preferred on Qualcomm Adreno / ARM Mali) and OpenGL ES / Vulkan.</li>
+<li><strong>iOS / macOS:</strong> Metal.</li>
+<li><strong>Web:</strong> WebGPU.</li>
+</ul>
+<p><strong>Best Practices for GPU:</strong></p>
+<ul>
+<li><strong>Use FP16 precision</strong> whenever possible—mobile GPUs typically have 2× the FP16 ALU throughput of FP32 and half the memory bandwidth pressure.</li>
+<li><strong>Enable Serialization / Shader Caching:</strong> Compiling OpenCL/Metal shaders on first launch can take 200 ms – 2 s. Persist the compiled shader cache to app-private storage (<code>context.codeCacheDir</code>) so subsequent launches start in milliseconds.</li>
+</ul>
+</section>
+<section id="npu-acceleration-ahead-of-time-aot-compilation" class="level3">
+<h3 class="anchored" data-anchor-id="npu-acceleration-ahead-of-time-aot-compilation" id="npu-acceleration-ahead-of-time-aot-compilation">NPU Acceleration &amp; Ahead-of-Time (AOT) Compilation</h3>
+<p>Modern mobile NPUs deliver <strong>10×–50× better performance-per-watt</strong> than CPUs for quantized workloads, preventing thermal throttling during continuous camera or LLM sessions. <a href="#tbl-npu" class="quarto-xref">Table&nbsp;3</a> lists the primary NPU backends unified under <code>CompiledModel</code>.</p>
+<div id="tbl-npu" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-tbl figure">
+<figcaption class="quarto-float-caption-top quarto-float-caption quarto-float-tbl" id="tbl-npu-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Table&nbsp;3: NPU backends supported through LiteRT’s unified <code>CompiledModel</code> interface.
+</figcaption>
+<div aria-describedby="tbl-npu-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Silicon Vendor</th>
+<th style="text-align: left;">Backend / Compiler</th>
+<th style="text-align: left;">Target Hardware</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;"><strong>Qualcomm</strong></td>
+<td style="text-align: left;">Qualcomm AI Engine Direct (<strong>QNN</strong>)</td>
+<td style="text-align: left;">Hexagon Tensor Processor (<strong>HTP</strong>) on Snapdragon 8 series</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><strong>MediaTek</strong></td>
+<td style="text-align: left;"><strong>NeuroPilot</strong> (Neuron)</td>
+<td style="text-align: left;">MediaTek <strong>APU</strong> on Dimensity SoCs</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><strong>Google</strong></td>
+<td style="text-align: left;">Google Tensor Runtime</td>
+<td style="text-align: left;">Google <strong>Tensor TPU/NPU</strong> on Pixel devices</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><strong>Apple</strong></td>
+<td style="text-align: left;"><strong>Core ML</strong> / Core AI</td>
+<td style="text-align: left;">Apple Neural Engine (<strong>ANE</strong>) on A-series &amp; M-series</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><strong>Intel</strong></td>
+<td style="text-align: left;"><strong>OpenVINO</strong></td>
+<td style="text-align: left;">Intel Core Ultra NPU / iGPU</td>
+</tr>
+</tbody>
+</table>
+</div>
+</figure>
+</div>
+<section id="why-aot-compilation-is-a-game-changer" class="level4">
+<h4 class="anchored" data-anchor-id="why-aot-compilation-is-a-game-changer">Why AOT Compilation Is a Game-Changer</h4>
+<p>With <strong>Just-in-Time (JIT)</strong> compilation, the device compiles the <code>.tflite</code> graph into NPU machine code on the user’s phone during first startup—causing multi-second cold-start delays, high RAM spikes, and unpredictable driver failures.</p>
+<p>With <strong>Ahead-of-Time (AOT)</strong> compilation (<code>ai_edge_litert.aot</code>), compilation happens in your <strong>CI/CD pipeline on an x86 Linux build host</strong> (<a href="#fig-aot-pipeline" class="quarto-xref">Figure&nbsp;2</a>). The resulting artifact embeds pre-fused operator graphs, static execution schedules, SRAM/DMA memory allocation plans, and hardware-specific instruction binaries alongside quantization metadata.</p>
+<div class="cell" data-eval="true" data-layout-align="center">
+<div class="cell-output-display">
+<div id="fig-aot-pipeline" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-aot-pipeline-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<div>
+
+<pre class="mermaid mermaid-js" data-label="fig-aot-pipeline">flowchart LR
+    subgraph CICD["CI/CD Build Host (x86_64 Linux)"]
+        M["Quantized .tflite"] --&gt; AOT["ai_edge_litert.aot Compiler"]
+        AOT --&gt; Q["Snapdragon 8 Elite Artifact"]
+        AOT --&gt; MT["Dimensity 9400 Artifact"]
+        AOT --&gt; GT["Google Tensor Artifact"]
+    end
+
+    subgraph Delivery["App Delivery"]
+        PFD["Play Feature Delivery / Dynamic Asset Packs"]
+    end
+
+    subgraph Device["End-User Device"]
+        CM["LiteRT CompiledModel"] --&gt; NPU["Instant Zero-Compile NPU Execution"]
+    end
+
+    Q --&gt; PFD
+    MT --&gt; PFD
+    GT --&gt; PFD
+    PFD --&gt; CM
+</pre>
+</div>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-aot-pipeline-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;2: Ahead-of-Time (AOT) NPU compilation pipeline from CI/CD build hosts to zero-compile on-device execution.
+</figcaption>
+</figure>
+</div>
+</div>
+</div>
+<div class="callout callout-style-default callout-important callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+Important
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p><strong>Three Rules for Successful NPU Deployment</strong></p>
+<ol type="1">
+<li><strong>INT8 or INT16×8 Quantization Is Mandatory:</strong> Floating-point graphs will either fail NPU validation or fragment into dozens of tiny subgraphs bouncing back to CPU.</li>
+<li><strong>Eliminate Dynamic Shapes:</strong> NPUs require static tensor shapes for SRAM memory planning. Pad variable-length inputs to fixed buckets (e.g., sequence lengths <code>128</code>, <code>512</code>, <code>1024</code>).</li>
+<li><strong>Graceful Multi-Tier Fallback:</strong> Always configure a fallback hierarchy (<code>NPU -&gt; GPU -&gt; CPU</code>) so unsupported devices degrade smoothly without crashing.</li>
+</ol>
+</div>
+</div>
+<hr>
+</section>
+</section>
+</section>
+<section id="sec-genai" class="level2">
+<h2 class="anchored" data-anchor-id="sec-genai" id="sec-genai">On-Device Generative AI &amp; LLMs with LiteRT-LM</h2>
+<p>Running Large Language Models (like <strong>Gemma 3</strong>, <strong>Gemma 4</strong>, or <strong>EmbeddingGemma</strong>) on-device introduces challenges far beyond single-pass vision models: autoregressive token loops, multi-gigabyte weight streaming, KV-cache memory growth, tokenization, prompt templating, and tool calling.</p>
+<p><strong>LiteRT-LM</strong> is Google’s dedicated GenAI orchestration runtime built directly on top of LiteRT.</p>
+<section id="core-capabilities-of-litert-lm" class="level3">
+<h3 class="anchored" data-anchor-id="core-capabilities-of-litert-lm" id="core-capabilities-of-litert-lm">Core Capabilities of LiteRT-LM</h3>
+<ul>
+<li><strong>Managed KV-Cache &amp; Stateful Sessions:</strong> Automatically manages prefill (prompt ingestion) and decode (token-by-token generation) signatures, rolling KV-cache buffers, and multi-turn conversation state.</li>
+<li><strong>Standardized <code>.litertlm</code> / <code>.task</code> Bundles:</strong> Packages quantized model weights, externalized embedder, SentencePiece/BPE tokenizer, and Jinja chat templates into a single self-contained file.</li>
+<li><strong>Multi-Token Prediction (MTP):</strong> Speculative/multi-token decoding that boosts token generation throughput by <strong>1.5×–2.2×</strong> on mobile GPUs and CPUs without degrading output quality.</li>
+<li><strong>Constrained Decoding (LLGuidance):</strong> Enforces strict JSON schemas, regex grammars, and reliable <strong>function calling / tool use</strong> for on-device agentic workflows.</li>
+<li><strong>Multimodal Support:</strong> Native vision and audio encoder pipelines for on-device Vision-Language Models (VLMs).</li>
+</ul>
+</section>
+<section id="end-to-end-genai-workflow" class="level3">
+<h3 class="anchored" data-anchor-id="end-to-end-genai-workflow" id="end-to-end-genai-workflow">End-to-End GenAI Workflow</h3>
+<div class="tabset-margin-container"></div><div class="panel-tabset">
+<ul class="nav nav-tabs" role="tablist"><li class="nav-item" role="presentation"><a class="nav-link active" id="tabset-3-1-tab" data-bs-toggle="tab" data-bs-target="#tabset-3-1" role="tab" aria-controls="tabset-3-1" aria-selected="true" href="">1. Export from Hugging Face</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-3-2-tab" data-bs-toggle="tab" data-bs-target="#tabset-3-2" role="tab" aria-controls="tabset-3-2" aria-selected="false" href="">2. Local CLI Inference</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-3-3-tab" data-bs-toggle="tab" data-bs-target="#tabset-3-3" role="tab" aria-controls="tabset-3-3" aria-selected="false" href="">3. Android Integration (Kotlin)</a></li></ul>
+<div class="tab-content">
+<div id="tabset-3-1" class="tab-pane active" role="tabpanel" aria-labelledby="tabset-3-1-tab">
+<p>Convert open-weight PyTorch LLMs (including fine-tuned LoRA-merged checkpoints) straight into <code>.litertlm</code> bundles with mobile-optimized INT4/INT8 mixed-bit recipes:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Install litert-torch tooling</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> tool install litert-torch-nightly</span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a><span class="co"># Export a Gemma model from Hugging Face to a LiteRT-LM bundle</span></span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a><span class="ex">litert-torch</span> export_hf <span class="dt">\</span></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a>  <span class="at">--model</span><span class="op">=</span>google/gemma-4-E2B-it <span class="dt">\</span></span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a>  <span class="at">--output_dir</span><span class="op">=</span>/tmp/gemma4_litertlm <span class="dt">\</span></span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a>  <span class="at">--externalize_embedder</span> <span class="dt">\</span></span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a>  <span class="at">--jinja_chat_template_override</span><span class="op">=</span>litert-community/gemma-4-E2B-it-litert-lm</span></code></pre></div></div>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+Note
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p><strong>Why <code>--externalize_embedder</code>?</strong> Embedding lookup tables for large vocabularies (e.g., 256k tokens) can occupy hundreds of megabytes. Externalizing the embedder allows LiteRT-LM to stream or keep embeddings in CPU-friendly memory while running transformer blocks on GPU/NPU.</p>
+</div>
+</div>
+</div>
+<div id="tabset-3-2" class="tab-pane" role="tabpanel" aria-labelledby="tabset-3-2-tab">
+<p>Test your exported bundle locally on macOS, Linux, or Windows before deploying to mobile:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb15"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Install the LiteRT-LM CLI</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a><span class="ex">uv</span> tool install litert-lm</span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a><span class="co"># Run offline inference</span></span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a><span class="ex">litert-lm</span> run /tmp/gemma4_litertlm/model.litertlm <span class="dt">\</span></span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a>  <span class="at">--prompt</span><span class="op">=</span><span class="st">"Explain zero-copy TensorBuffers in LiteRT in three bullet points."</span></span></code></pre></div></div>
+</div>
+<div id="tabset-3-3" class="tab-pane" role="tabpanel" aria-labelledby="tabset-3-3-tab">
+<p>Integrate <code>.task</code> / <code>.litertlm</code> bundles on Android using <strong>MediaPipe Tasks GenAI</strong> (powered by LiteRT under the hood) or the direct LiteRT-LM SDK for asynchronous token streaming:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb16"><pre class="sourceCode kotlin code-with-copy"><code class="sourceCode kotlin"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="im">com</span><span class="op">.</span><span class="im">google</span><span class="op">.</span><span class="im">mediapipe</span><span class="op">.</span><span class="im">tasks</span><span class="op">.</span><span class="im">genai</span><span class="op">.</span><span class="im">llminference</span><span class="op">.</span><span class="im">LlmInference</span></span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a><span class="kw">val</span> <span class="va">options</span> <span class="op">=</span> LlmInference<span class="op">.</span>LlmInferenceOptions<span class="op">.</span>builder<span class="op">()</span></span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a>    <span class="op">.</span>setModelPath<span class="op">(</span><span class="st">"/data/local/tmp/llm/gemma_int4.task"</span><span class="op">)</span></span>
+<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a>    <span class="op">.</span>setMaxTokens<span class="op">(</span><span class="dv">1024</span><span class="op">)</span></span>
+<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a>    <span class="op">.</span>setPreferredBackend<span class="op">(</span>LlmInference<span class="op">.</span>Backend<span class="op">.</span>GPU<span class="op">)</span></span>
+<span id="cb16-7"><a href="#cb16-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">.</span>build<span class="op">()</span></span>
+<span id="cb16-8"><a href="#cb16-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb16-9"><a href="#cb16-9" aria-hidden="true" tabindex="-1"></a><span class="kw">val</span> <span class="va">llmInference</span> <span class="op">=</span> LlmInference<span class="op">.</span>createFromOptions<span class="op">(</span>context<span class="op">,</span> options<span class="op">)</span></span>
+<span id="cb16-10"><a href="#cb16-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb16-11"><a href="#cb16-11" aria-hidden="true" tabindex="-1"></a><span class="co">// Stream tokens asynchronously to your UI</span></span>
+<span id="cb16-12"><a href="#cb16-12" aria-hidden="true" tabindex="-1"></a>llmInference<span class="op">.</span>generateResponseAsync<span class="op">(</span></span>
+<span id="cb16-13"><a href="#cb16-13" aria-hidden="true" tabindex="-1"></a>    <span class="st">"Summarize the key benefits of AOT compilation."</span></span>
+<span id="cb16-14"><a href="#cb16-14" aria-hidden="true" tabindex="-1"></a><span class="op">)</span> <span class="op">{</span> partialResult<span class="op">,</span> done <span class="op">-&gt;</span></span>
+<span id="cb16-15"><a href="#cb16-15" aria-hidden="true" tabindex="-1"></a>    appendTokenToUi<span class="op">(</span>partialResult<span class="op">)</span></span>
+<span id="cb16-16"><a href="#cb16-16" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>done<span class="op">)</span> onGenerationComplete<span class="op">()</span></span>
+<span id="cb16-17"><a href="#cb16-17" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div></div>
+</div>
+</div>
+</div>
+</section>
+<section id="memory-budgeting-for-edge-llms" class="level3">
+<h3 class="anchored" data-anchor-id="memory-budgeting-for-edge-llms" id="memory-budgeting-for-edge-llms">Memory Budgeting for Edge LLMs</h3>
+<p>Before shipping an on-device LLM, estimate your peak memory footprint:</p>
+<p><span class="math display">\[\text{Peak RAM} \approx \text{Model Weights (Quantized)} + \text{KV-Cache}(\text{context\_len}) + \text{Activations \&amp; Runtime Overhead}\]</span></p>
+<ul>
+<li>A <strong>2B parameter model</strong> at <strong>INT4</strong> requires ~1.1–1.4 GB for weights + ~200–400 MB for KV-cache and runtime buffers (~1.6–1.8 GB total), fitting comfortably on 6–8 GB RAM smartphones.</li>
+<li>Always cap <code>maxTokens</code> / context length dynamically based on <code>ActivityManager.MemoryInfo</code> to avoid Android’s Low Memory Killer (LMK) terminating your app mid-generation.</li>
+</ul>
+<hr>
+</section>
+</section>
+<section id="sec-production" class="level2">
+<h2 class="anchored" data-anchor-id="sec-production" id="sec-production">Production Engineering: Benchmarking, Profiling, Delivery &amp; Debugging</h2>
+<p>Never trust desktop latency numbers for edge deployments. Always benchmark on target silicon under realistic thermal conditions.</p>
+<section id="on-device-benchmarking-with-benchmark_model" class="level3">
+<h3 class="anchored" data-anchor-id="on-device-benchmarking-with-benchmark_model" id="on-device-benchmarking-with-benchmark_model">On-Device Benchmarking with <code>benchmark_model</code></h3>
+<p>LiteRT ships a native <code>benchmark_model</code> binary that measures initialization time, warmup latency, steady-state inference time, and peak memory footprint directly on Android or Edge Linux.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb17"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="co"># 1. Build for Android ARM64 (or download prebuilt binary from LiteRT releases)</span></span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a><span class="ex">bazel</span> build <span class="at">-c</span> opt <span class="at">--config</span><span class="op">=</span>android_arm64 //litert/tools:benchmark_model</span>
+<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a><span class="co"># 2. Push binary and model to the target Android device</span></span>
+<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a><span class="ex">adb</span> push bazel-bin/litert/tools/benchmark_model /data/local/tmp/</span>
+<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a><span class="ex">adb</span> push model_int8.tflite /data/local/tmp/</span>
+<span id="cb17-7"><a href="#cb17-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb17-8"><a href="#cb17-8" aria-hidden="true" tabindex="-1"></a><span class="co"># 3. Benchmark CPU (4 threads, 50 runs)</span></span>
+<span id="cb17-9"><a href="#cb17-9" aria-hidden="true" tabindex="-1"></a><span class="ex">adb</span> shell /data/local/tmp/benchmark_model <span class="dt">\</span></span>
+<span id="cb17-10"><a href="#cb17-10" aria-hidden="true" tabindex="-1"></a>  <span class="at">--graph</span><span class="op">=</span>/data/local/tmp/model_int8.tflite <span class="dt">\</span></span>
+<span id="cb17-11"><a href="#cb17-11" aria-hidden="true" tabindex="-1"></a>  <span class="at">--num_threads</span><span class="op">=</span>4 <span class="dt">\</span></span>
+<span id="cb17-12"><a href="#cb17-12" aria-hidden="true" tabindex="-1"></a>  <span class="at">--num_runs</span><span class="op">=</span>50</span>
+<span id="cb17-13"><a href="#cb17-13" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb17-14"><a href="#cb17-14" aria-hidden="true" tabindex="-1"></a><span class="co"># 4. Benchmark GPU (ML Drift)</span></span>
+<span id="cb17-15"><a href="#cb17-15" aria-hidden="true" tabindex="-1"></a><span class="ex">adb</span> shell /data/local/tmp/benchmark_model <span class="dt">\</span></span>
+<span id="cb17-16"><a href="#cb17-16" aria-hidden="true" tabindex="-1"></a>  <span class="at">--graph</span><span class="op">=</span>/data/local/tmp/model_fp16.tflite <span class="dt">\</span></span>
+<span id="cb17-17"><a href="#cb17-17" aria-hidden="true" tabindex="-1"></a>  <span class="at">--use_gpu</span><span class="op">=</span>true <span class="dt">\</span></span>
+<span id="cb17-18"><a href="#cb17-18" aria-hidden="true" tabindex="-1"></a>  <span class="at">--num_runs</span><span class="op">=</span>50</span>
+<span id="cb17-19"><a href="#cb17-19" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb17-20"><a href="#cb17-20" aria-hidden="true" tabindex="-1"></a><span class="co"># 5. Profile per-operator execution times to find bottlenecks and delegation gaps</span></span>
+<span id="cb17-21"><a href="#cb17-21" aria-hidden="true" tabindex="-1"></a><span class="ex">adb</span> shell /data/local/tmp/benchmark_model <span class="dt">\</span></span>
+<span id="cb17-22"><a href="#cb17-22" aria-hidden="true" tabindex="-1"></a>  <span class="at">--graph</span><span class="op">=</span>/data/local/tmp/model_int8.tflite <span class="dt">\</span></span>
+<span id="cb17-23"><a href="#cb17-23" aria-hidden="true" tabindex="-1"></a>  <span class="at">--use_gpu</span><span class="op">=</span>true <span class="dt">\</span></span>
+<span id="cb17-24"><a href="#cb17-24" aria-hidden="true" tabindex="-1"></a>  <span class="at">--use_profiler</span><span class="op">=</span>true</span></code></pre></div></div>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+Tip
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p><strong>Reading Profiler Output:</strong> Look for two red flags in <code>--use_profiler=true</code> output:</p>
+<ol type="1">
+<li><strong>High <code>DEQUANTIZE</code> / <code>QUANTIZE</code> or <code>TRANSPOSE</code> time:</strong> Indicates layout mismatches (NCHW vs.&nbsp;NHWC) or missing quantization on boundary ops.</li>
+<li><strong>Multiple small <code>Delegate</code> partitions interleaved with CPU ops:</strong> Indicates an unsupported operator in the middle of the network is splitting the graph and forcing costly memory copies between accelerators. Replace or rewrite that op in the source model.</li>
+</ol>
+</div>
+</div>
+</section>
+<section id="sec-play-services" class="level3">
+<h3 class="anchored" data-anchor-id="sec-play-services" id="sec-play-services">APK Size Optimization with LiteRT in Google Play Services</h3>
+<p>Bundling LiteRT native <code>.so</code> binaries and GPU drivers directly inside your APK adds roughly <strong>6–8 MB</strong> to your app download size. On Android, using <strong>LiteRT in Google Play Services</strong> (<code>play-services-litert</code>) dynamically shares the runtime across apps on the device:</p>
+<ul>
+<li><strong>Zero bundled runtime overhead</strong> in your APK.</li>
+<li><strong>Automatic performance and security updates</strong> pushed via Google Play Services without requiring an app release.</li>
+</ul>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb18"><pre class="sourceCode kotlin code-with-copy"><code class="sourceCode kotlin"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="im">com</span><span class="op">.</span><span class="im">google</span><span class="op">.</span><span class="im">ai</span><span class="op">.</span><span class="im">edge</span><span class="op">.</span><span class="im">litert</span><span class="op">.</span><span class="im">Accelerator</span></span>
+<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="im">com</span><span class="op">.</span><span class="im">google</span><span class="op">.</span><span class="im">ai</span><span class="op">.</span><span class="im">edge</span><span class="op">.</span><span class="im">litert</span><span class="op">.</span><span class="im">CompiledModel</span></span>
+<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="im">com</span><span class="op">.</span><span class="im">google</span><span class="op">.</span><span class="im">ai</span><span class="op">.</span><span class="im">edge</span><span class="op">.</span><span class="im">litert</span><span class="op">.</span><span class="im">PlayServicesEnvironment</span></span>
+<span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb18-5"><a href="#cb18-5" aria-hidden="true" tabindex="-1"></a><span class="kw">val</span> <span class="va">environment</span> <span class="op">=</span> PlayServicesEnvironment<span class="op">.</span>create<span class="op">(</span>context<span class="op">)</span></span>
+<span id="cb18-6"><a href="#cb18-6" aria-hidden="true" tabindex="-1"></a><span class="kw">val</span> <span class="va">options</span> <span class="op">=</span> CompiledModel<span class="op">.</span>Options<span class="op">().</span>setAccelerator<span class="op">(</span>Accelerator<span class="op">.</span>GPU<span class="op">)</span></span>
+<span id="cb18-7"><a href="#cb18-7" aria-hidden="true" tabindex="-1"></a><span class="kw">val</span> <span class="va">compiledModel</span> <span class="op">=</span> CompiledModel<span class="op">.</span>create<span class="op">(</span>environment<span class="op">,</span> modelByteBuffer<span class="op">,</span> options<span class="op">)</span></span></code></pre></div></div>
+<p>For large models (&gt;20 MB) or SoC-specific AOT NPU binaries, pair Play Services with <strong>Play Asset Delivery</strong> or on-demand CDN downloads with SHA-256 integrity checks rather than inflating your base APK.</p>
+</section>
+<section id="common-production-failure-modes-debugging" class="level3">
+<h3 class="anchored" data-anchor-id="common-production-failure-modes-debugging" id="common-production-failure-modes-debugging">Common Production Failure Modes &amp; Debugging</h3>
+<p>Refer to <a href="#tbl-debugging" class="quarto-xref">Table&nbsp;4</a> when diagnosing on-device regressions.</p>
+<div id="tbl-debugging" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-tbl figure">
+<figcaption class="quarto-float-caption-top quarto-float-caption quarto-float-tbl" id="tbl-debugging-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Table&nbsp;4: Common LiteRT production failure modes, root causes, and remediations.
+</figcaption>
+<div aria-describedby="tbl-debugging-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Symptom</th>
+<th style="text-align: left;">Root Cause</th>
+<th style="text-align: left;">Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;"><strong><code>SIGABRT</code> / Buffer Size Mismatch</strong></td>
+<td style="text-align: left;">Input byte length or dtype doesn’t match signature tensor spec.</td>
+<td style="text-align: left;">Query <code>getInputDetails()</code> / <code>TensorBuffer</code> metadata dynamically; verify NHWC vs.&nbsp;NCHW layout.</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><strong>Severe Accuracy Drop After INT8 PTQ</strong></td>
+<td style="text-align: left;">Outlier activations clipping or sensitive final layers quantized too aggressively.</td>
+<td style="text-align: left;">Use <code>litert-quantizer</code> mixed-precision recipes (A16W8 or FP16 on sensitive heads) and real calibration data.</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><strong>GPU Slower Than CPU</strong></td>
+<td style="text-align: left;">Tiny model (shader dispatch overhead dominates) or graph fragmentation.</td>
+<td style="text-align: left;">Profile with <code>--use_profiler=true</code>; keep tiny models on XNNPACK CPU; fix unsupported mid-graph ops.</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><strong>Latency Spikes After 2–3 Minutes</strong></td>
+<td style="text-align: left;">Thermal throttling on sustained CPU/GPU load.</td>
+<td style="text-align: left;">Offload to NPU (AOT), reduce frame rate / batch cadence, or use FP16/INT8 to lower power draw.</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;"><strong>WebGPU Tab Crash / OOM</strong></td>
+<td style="text-align: left;">Leaked <code>Tensor</code> or <code>CompiledModel</code> GPU buffers.</td>
+<td style="text-align: left;">Always invoke <code>.delete()</code> in <code>try/finally</code> blocks in LiteRT.js.</td>
+</tr>
+</tbody>
+</table>
+</div>
+</figure>
+</div>
+<hr>
+</section>
+</section>
+<section id="sec-checklist" class="level2">
+<h2 class="anchored" data-anchor-id="sec-checklist" id="sec-checklist">Production Readiness Checklist</h2>
+<p>Before shipping a LiteRT-powered feature to production, verify every item below:</p>
+<ul class="task-list">
+<li><label><input type="checkbox"><strong>Modern API:</strong> Using <code>CompiledModel</code> (or <code>LiteRT-LM</code> for GenAI) rather than legacy <code>Interpreter</code> / deprecated NNAPI.</label></li>
+<li><label><input type="checkbox"><strong>Numerical Parity Verified:</strong> Output drift against PyTorch/JAX/TF baseline is within acceptable bounds on a held-out evaluation set.</label></li>
+<li><label><input type="checkbox"><strong>Buffer Reuse:</strong> <code>TensorBuffer</code> instances are allocated once at startup and reused across inference calls.</label></li>
+<li><label><input type="checkbox"><strong>Thread Confinement:</strong> All calls to a <code>CompiledModel</code> instance are serialized on a single dedicated background thread/dispatcher.</label></li>
+<li><label><input type="checkbox"><strong>Graceful Fallback:</strong> Accelerator selection cleanly falls back (<code>NPU -&gt; GPU -&gt; CPU</code>) and logs which backend actually initialized.</label></li>
+<li><label><input type="checkbox"><strong>Caching &amp; AOT:</strong> GPU shader caching is enabled, or NPU AOT artifacts are precompiled in CI/CD to prevent cold-start stalls.</label></li>
+<li><label><input type="checkbox"><strong>Device-Tier Benchmarking:</strong> Tested with <code>benchmark_model</code> across low-end, mid-range, and flagship devices—including sustained 5-minute thermal runs.</label></li>
+<li><label><input type="checkbox"><strong>Lifecycle &amp; Memory Cleanup:</strong> <code>close()</code> / <code>.delete()</code> is wired to Android lifecycle (<code>onDestroy</code>/<code>onCleared</code>) or JS <code>finally</code> blocks, and memory budgets respect device RAM limits.</label></li>
+</ul>
+
+
+
+</section>
+</section>
+
+]]></content:encoded>
+    </item>
     <item>
       <title><![CDATA[YuNet: A Tiny Millisecond-Level Face Detector]]></title>
       <link>https://theja-vanka.github.io/blogs/posts/models/yunet-face-detection/</link>
